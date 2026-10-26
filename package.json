@@ -1,0 +1,49 @@
+{
+  "name": "pi-provider-string-ai",
+  "version": "0.1.0-dev.0",
+  "private": true,
+  "type": "module",
+  "description": "String AI Responses provider extension for Pi",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "keywords": [
+    "pi-package",
+    "string-ai",
+    "provider"
+  ],
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@earendil-works/pi-ai": "1.4.0",
+    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  },
+  "scripts": {
+    "demo": "node scripts/local-demo.mjs",
+    "demo:smoke": "node scripts/local-demo.mjs --smoke",
+    "test:local": "node scripts/run-local-tests.mjs",
+    "check": "tsc --noEmit",
+    "lint": "biome lint src",
+    "verify:package": "node scripts/verify-package.mjs",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:integration": "node --import tsx --test tests/integration/*.test.ts",
+    "validate:docs": "python scripts/validate-docs.py"
+  }
+}

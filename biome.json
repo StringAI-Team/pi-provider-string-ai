@@ -1,0 +1,14 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.2/schema.json",
+  "linter": { "enabled": true },
+  "overrides": [
+    {
+      "includes": ["src/config.ts", "src/catalog.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": { "noControlCharactersInRegex": "off" }
+        }
+      }
+    }
+  ]
+}

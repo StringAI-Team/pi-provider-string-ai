@@ -1,0 +1,20 @@
+.venv/
+node_modules/
+.runtime/
+.env
+.env.*
+!.env.example
+*.tgz
+*.log
+__pycache__/
+research/upstream/
+research/sources/
+research/reports/
+research/evidence/
+
+# 本地审查产物保留在工作区，不上传 Git。
+docs/文档校验报告.md
+docs/独立安全审查记录.md
+docs/独立审查修复记录.md
+docs/本地体验审查修复记录.md
+docs/本地运行时审查修复记录.md
