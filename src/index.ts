@@ -3,6 +3,7 @@ import { CatalogError } from './catalog.js';
 import { loadConfig } from './config.js';
 import { createStringAiProvider } from './provider.js';
 import { registerModelSelection } from './model-selection.js';
+import { registerAccountUI } from './account-ui.js';
 
 /** 只展示固定诊断文本，不回显服务响应、凭据或任意错误正文。 */
 function catalogErrorDescription(code?: string): string {
@@ -42,6 +43,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
   const provider = createStringAiProvider(config);
   pi.registerProvider(provider);
   registerModelSelection(pi, provider);
+  const accountUI = registerAccountUI(pi, provider);
   pi.registerCommand('string-ai-help', {
     description: '查看 String AI 接入帮助，不发送网络请求',
     handler: async (_args, ctx) => {
@@ -60,7 +62,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
     },
   });
   pi.registerCommand('string-ai-refresh', {
-    description: '重新获取 String AI 模型列表，不发送推理请求',
+    description: '刷新 String AI 目录、余额、Key 倍率与估算价卡，不发送推理请求',
     handler: async (_args, ctx) => {
       // 与 Pi 的 modelNetworkEnabled 一致：变量存在即离线，包括空字符串。
       if (!config.baseUrl || process.env.PI_OFFLINE !== undefined) {
@@ -72,7 +74,8 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
           ctx.ui.notify('String AI：尚未配置认证，请先使用 /login string-ai。', 'warning');
           return;
         }
-        const result = await ctx.modelRegistry.refresh({ providers: ['string-ai'], allowNetwork: true, force: true });
+        const result = await ctx.modelRegistry.refresh({ providers: ['string-ai'], allowNetwork: true, force: true })
+          .finally(() => accountUI.refresh(ctx, true));
         if (result.aborted) {
           ctx.ui.notify('String AI：刷新已取消。', 'warning');
           return;
