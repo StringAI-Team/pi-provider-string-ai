@@ -95,3 +95,15 @@ for (const profileMode of ['explicit', 'builtin']) {
       hostEvidence: host.evidenceDir, report: host.report }));
   }
 }
+
+// 使用实际解包产物执行多协议 manifest + 文件工具闭环，不以源码加载代替。
+const multiProtocol = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--test', '--test-reporter=tap',
+  join(repository, 'tests/integration/multi-protocol.test.ts')], {
+  cwd: repository, env: { ...env, STRING_AI_TEST_PACKAGE_ROOT: packageRoot }, encoding: 'utf8', windowsHide: true, timeout: 180_000,
+});
+writeFileSync(join(sandbox.root, 'multi-protocol.log'), (multiProtocol.stdout ?? '') + (multiProtocol.stderr ?? ''));
+assert.equal(multiProtocol.status, 0, `Packed multi-protocol integration failed: ${multiProtocol.stderr}\n${multiProtocol.stdout}`);
+assert.match(multiProtocol.stdout, /^# tests 3$/m);
+assert.match(multiProtocol.stdout, /^# pass 3$/m);
+assert.match(multiProtocol.stdout, /^# fail 0$/m);
+console.log(JSON.stringify({ result: 'PASS: packed multi-protocol manifest + file tool loop', cases: 3 }));

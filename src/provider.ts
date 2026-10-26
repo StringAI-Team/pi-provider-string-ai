@@ -9,8 +9,8 @@ import {
   type StreamOptions,
 } from '@earendil-works/pi-ai';
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
-import { openAIResponsesApi } from '@earendil-works/pi-ai/compat';
-import { normalizeBaseUrl, type StringAiConfig } from './config.js';
+import { openAIResponsesApi, anthropicMessagesApi, openAICompletionsApi } from '@earendil-works/pi-ai/compat';
+import { normalizeBaseUrl, type StringAiConfig, type StringAiApi } from './config.js';
 import { CatalogError, discoverModels } from './catalog.js';
 
 /** 最近一次认证解析与目录检查的脱敏快照；不主动读环境或联网。 */
@@ -24,7 +24,7 @@ export interface StringAiStatus {
   lastError?: { code: string; status?: number };
 }
 
-export interface StringAiProvider extends Provider<'openai-responses'> {
+export interface StringAiProvider extends Provider<StringAiApi> {
   /** 本地宿主在任何组合分发前调用；同步拒绝，不能替代原生 payload 终检。 */
   validateRequest(model: Model<Api>, options?: StreamOptions): void;
   getStatus(): StringAiStatus;
@@ -32,7 +32,7 @@ export interface StringAiProvider extends Provider<'openai-responses'> {
   onCatalogReady(listener: () => void): () => void;
 }
 
-/** 复用 Pi 原生认证和 Responses 适配器，不自行转换协议。 */
+/** 复用 Pi 原生认证和各协议适配器，不自行转换事件或失败重试。 */
 export function createStringAiProvider(config: StringAiConfig): StringAiProvider {
   config = structuredClone(config);
   if (config.baseUrl)
@@ -53,7 +53,8 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
     visible() &&
     (credential === undefined ||
       (credential.type === 'api_key' && (!credential.key || credential.key === catalogKey)));
-  let models: Model<'openai-responses'>[] = [];
+  let models: Model<StringAiApi>[] = [];
+  let xaiReferenceIds = new Set<string>();
   let hasCatalog = false;
   let status: Omit<StringAiStatus, 'configured' | 'modelCount'> = {
     unknownCount: 0,
@@ -68,7 +69,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       interaction.notify({
         type: 'info',
         message:
-          '请在 String 官网创建普通 API Key 时选择支持 Responses 和第三方客户端的分组；Pi 无需再传 group。Pi参考模型能力与费用仅为兼容参考，非 String 能力确认或 String 账单。Pi 1.4 的 secret 输入是非遮罩输入，请不要录屏或共享终端。保存 Key 后等目录刷新和选模引导，也可用 /string-ai-model 查看操作提示；在原生 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。插件不切模、不写设置。宿主首次 no default model 红字只是未设内置默认的提示，不等于认证失败；真实目录或权限错误仍需检查。',
+          '请在 String 官网创建普通 API Key 时选择支持目标模型协议（Responses、Messages 或 Chat Completions）和第三方客户端的分组；Pi 无需再传 group。Pi参考模型能力与费用仅为兼容参考，非 String 能力确认或 String 账单。Pi 1.4 的 secret 输入是非遮罩输入，请不要录屏或共享终端。保存 Key 后等目录刷新和选模引导，也可用 /string-ai-model 查看操作提示；在原生 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。插件不切模、不写设置。宿主首次 no default model 红字只是未设内置默认的提示，不等于认证失败；真实目录或权限错误仍需检查。',
       });
       // 提示后仍调用原生登录；凭据持久化与取消语义由 Pi 管理。
       if (!nativeAuth.login) throw new Error('String AI 原生 API Key 登录不可用。');
@@ -82,6 +83,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
           generation++;
           // 身份变化即销毁旧目录，不能切回旧身份后复活先前的授权快照。
           models = [];
+          xaiReferenceIds.clear();
           hasCatalog = false;
           catalogKey = undefined;
           catalogEndpoint = undefined;
@@ -100,10 +102,8 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
     type?: string;
   }) =>
     (model.type === undefined || model.type === 'chat') &&
-    model.api === 'openai-responses' &&
     model.provider === 'string-ai' &&
-    model.baseUrl === catalogEndpoint &&
-    models.some((item) => item.id === model.id);
+    models.some((item) => item.id === model.id && item.api === model.api && item.baseUrl === model.baseUrl);
   const assertRequest = (model: Model<Api>, options?: StreamOptions) => {
     if (options?.transport && !['auto', 'sse'].includes(options.transport))
       throw new Error('String AI 仅支持 HTTP/SSE。');
@@ -111,7 +111,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       [model.headers, options?.headers].some(
         (headers) =>
           headers &&
-          Object.keys(headers).some((name) => name.toLowerCase() === 'authorization'),
+          Object.keys(headers).some((name) => ['authorization', 'x-api-key'].includes(name.toLowerCase())),
       )
     ) {
       throw new Error('String AI 不允许覆盖认证头，请使用原生 API Key 认证。');
@@ -134,11 +134,10 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
         payload.model !== modelId ||
         !('stream' in payload) ||
         payload.stream !== true ||
-        !('store' in payload) ||
-        payload.store !== false
+        (model.api === 'openai-responses' && (!('store' in payload) || payload.store !== false))
       ) {
         throw new Error(
-          'String AI 最终请求必须保持已确认的模型、stream=true 和 store=false。',
+          'String AI 最终请求必须保持已确认的模型、stream=true；Responses 必须 store=false。',
         );
       }
     };
@@ -147,6 +146,11 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       transport: 'sse',
       maxRetries: 0,
       onPayload: async (payload, requestModel) => {
+        // 原生 xAI 适配器按 provider 名补加此字段；保留语义而不伪装 Provider。
+        if (model.api === 'openai-responses' && model.reasoning && xaiReferenceIds.has(model.id)) {
+          const body = payload as { include?: string[] };
+          body.include = [...new Set([...(body.include ?? []), 'reasoning.encrypted_content'])];
+        }
         const replacement = await options?.onPayload?.(payload, requestModel);
         const finalPayload = replacement === undefined ? payload : replacement;
         assertPayload(finalPayload);
@@ -172,7 +176,17 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
   };
   // Pi 1.4.0 的扩展加载器对未知子路径按根入口别名展开；使用其显式支持的入口。
   const responses = openAIResponsesApi();
-  const provider = createProvider<'openai-responses'>({
+  const messages = anthropicMessagesApi();
+  const completions = openAICompletionsApi();
+  const adapter = (model: Model<Api>) => {
+    switch (model.api) {
+      case 'openai-responses': return responses;
+      case 'anthropic-messages': return messages;
+      case 'openai-completions': return completions;
+      default: throw new Error('String AI 未支持该请求协议。');
+    }
+  };
+  const provider = createProvider<StringAiApi>({
     id: 'string-ai',
     name: 'String AI',
     baseUrl: config.baseUrl,
@@ -182,12 +196,12 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       stream: (model, context, options) =>
         lazyStream(model, async () => {
           assertRequest(model, options);
-          return responses.stream(model, context, requestOptions(model, options));
+          return adapter(model).stream(model, context, requestOptions(model, options));
         }),
       streamSimple: (model, context, options) =>
         lazyStream(model, async () => {
           assertRequest(model, options);
-          return responses.streamSimple(model, context, requestOptions(model, options));
+          return adapter(model).streamSimple(model, context, requestOptions(model, options));
         }),
     },
   });
@@ -203,7 +217,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
     getStatus: () => ({
       configured: Boolean(endpoint && resolvedKey),
       modelCount: visible() ? models.length : 0,
-      ...(config.useBuiltinOpenAIModels
+      ...((config.useBuiltinModels || config.useBuiltinOpenAIModels)
         ? {
             referenceModelCount: visible()
               ? models.filter(
@@ -243,6 +257,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
           }
           if (catalogEndpoint !== baseUrl || (key && catalogKey !== key)) {
             models = [];
+            xaiReferenceIds.clear();
             hasCatalog = false;
             status = { unknownCount: 0, stale: false };
             catalogKey = key;
@@ -266,6 +281,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
           const revoked = failure.code === 'auth' || failure.code === 'permission';
           if (revoked) {
             models = [];
+            xaiReferenceIds.clear();
             hasCatalog = false;
           }
           status = {
@@ -281,19 +297,31 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
         throw failure;
       }
       const profiles = new Map(config.models.map((profile) => [profile.id, profile]));
-      const discovered: Model<'openai-responses'>[] = catalog.flatMap(({ id }) => {
+      const discoveredXaiIds = new Set<string>();
+      const discovered: Model<StringAiApi>[] = catalog.flatMap(({ id }) => {
         const profile = profiles.get(id);
         if (!profile) {
-          if (!config.useBuiltinOpenAIModels) return [];
-          // 仅按服务目录原始 ID 精确匹配；这是 Pi 参考，不是 String 能力确认。
-          const reference = getBuiltinModels('openai').find(
-            (item) =>
-              item.id === id &&
-              item.api === 'openai-responses' &&
-              (item.type === undefined || item.type === 'chat'),
-          );
+          const sources = config.useBuiltinModels ? ['openai', 'anthropic', 'xai'] as const
+            : config.useBuiltinOpenAIModels ? ['openai'] as const : [];
+          // 只接受精确且无歧义的参考；名称前缀和 owned_by 不作为能力证据。
+          const matches = sources.flatMap((source) => getBuiltinModels(source).filter((item) =>
+            item.id === id && ['openai-responses', 'anthropic-messages', 'openai-completions'].includes(item.api)
+            && (item.type === undefined || item.type === 'chat')));
+          const reference = matches.length === 1 ? matches[0] : undefined;
           if (!reference) return [];
-          // 白名单复制，不能继承官方端点、认证、采样及代理未承诺的 compat/cache 行为。
+          if (reference.provider === 'xai') discoveredXaiIds.add(id);
+          // 仅保留请求所必需的推理语义及明确的能力限制，不继承扩展能力。
+          const messageCompat = (reference as Model<'anthropic-messages'>).compat;
+          const responseCompat = (reference as Model<'openai-responses'>).compat;
+          const compat = {
+            ...(reference.api === 'anthropic-messages' && messageCompat?.forceAdaptiveThinking === true
+              ? { forceAdaptiveThinking: true } : {}),
+            ...(reference.api === 'anthropic-messages' && messageCompat?.supportsTemperature === false
+              ? { supportsTemperature: false } : {}),
+            ...(reference.api === 'openai-responses' && responseCompat?.supportsLongCacheRetention === false
+              ? { supportsLongCacheRetention: false } : {}),
+          };
+          // 白名单复制，不能继承官方端点、认证、采样、fallback 或会话扩展。
           const {
             name,
             contextWindow,
@@ -315,19 +343,21 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
               cost,
               ...(thinkingLevelMap === undefined ? {} : { thinkingLevelMap }),
               ...(inputLimits === undefined ? {} : { inputLimits }),
-              api: 'openai-responses' as const,
+              ...(Object.keys(compat).length === 0 ? {} : { compat }),
+              api: reference.api as StringAiApi,
               provider: 'string-ai',
-              baseUrl,
+              // Anthropic SDK 自行追加 /v1/messages，其他适配器追加相对 /responses。
+              baseUrl: reference.api === 'anthropic-messages' ? baseUrl.slice(0, -3) : baseUrl,
             }),
           ];
         }
-        const { evidence: _evidence, ...capabilities } = profile;
+        const { evidence: _evidence, api = 'openai-responses', ...capabilities } = profile;
         return [
           {
             ...capabilities,
-            api: 'openai-responses' as const,
+            api,
             provider: 'string-ai',
-            baseUrl,
+            baseUrl: api === 'anthropic-messages' ? baseUrl.slice(0, -3) : baseUrl,
           },
         ];
       });
@@ -335,6 +365,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
         catalogKey = key;
         catalogEndpoint = baseUrl;
         models = discovered;
+        xaiReferenceIds = discoveredXaiIds;
         hasCatalog = true;
         status = {
           unknownCount: catalog.length - discovered.length,

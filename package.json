@@ -12,7 +12,7 @@
     "tag": "beta"
   },
   "type": "module",
-  "description": "String AI Responses provider extension for Pi",
+  "description": "String AI multi-protocol provider extension for Pi",
   "license": "UNLICENSED",
   "engines": {
     "node": ">=22.19.0"

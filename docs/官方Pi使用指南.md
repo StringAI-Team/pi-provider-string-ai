@@ -2,13 +2,15 @@
 
 ## 目标与当前边界
 
+当前分支包含尚未发布的 Claude/Grok 多协议发现修复；npm `0.1.0-beta.2` 不含这些改动。本次只提交 PR，不发布 npm、不修改用户已安装插件。下文多协议配置适用于本地修复源码，不要直接写入旧 npm 版本。
+
 这是普通 Pi Provider 插件，不是 String AI 定制 Agent。使用官方 Pi，不需要 `.runtime` 宿主副本，也不使用 `npm run demo` 连接真实服务。
 
-`0.1.0-beta.2` 提供首次 Key 接入的只读选模引导。独立审查发现自动操作存在并发覆盖风险后已撤下，修正版本完成相关回归但未进行第二轮独立审查。未修改官方 Pi 的普通加载、模拟工具闭环与实际打包产物已验证；已知宿主边界失败仍保留。可按下列步骤进行限额真实试用，但尚未使用真实 Key 验证 String 模型调用。完整结果见[用户接入改进记录](用户接入改进记录.md)。
+`0.1.0-beta.2` 提供首次 Key 接入的只读选模引导。独立审查发现自动操作存在并发覆盖风险后已撤下，修正版本完成相关回归；历史发布验收与当前未发布修复分别记录。未修改官方 Pi 的普通加载、模拟工具闭环与实际打包产物已验证；已知宿主边界失败仍保留。可按下列步骤进行限额真实试用，但尚未使用真实 Key 验证 String 模型调用。完整结果见[用户接入改进记录](用户接入改进记录.md)。
 
 ## 1. 官网创建普通 API Key
 
-在 `https://www.string.ink/` 登录自己的账号，创建普通 API Key，选择允许 **Responses 接口、第三方客户端和目标模型** 的分组。推荐先设置较小额度和有效期。不要使用 WebChat 内部 Key、浏览器登录 Cookie 或其他产品票据。
+在 `https://www.string.ink/` 登录自己的账号，创建普通 API Key，选择允许 **目标模型协议（Responses、Messages 或 Chat Completions）、第三方客户端和目标模型** 的分组。推荐先设置较小额度和有效期。不要使用 WebChat 内部 Key、浏览器登录 Cookie 或其他产品票据。
 
 分组绑定在 Key 的服务端记录中；插件不让用户再选一遍分组，不发送自定义 `group` / `group_id`。换 Key 后重新登录；服务端调整同一 Key 的分组后执行 `/string-ai-refresh`。不要假定任意分组都允许 Pi，也不伪装成 Codex 绕过限制。
 
@@ -44,7 +46,7 @@ pi list
 
 选择 `string-ai` 下当前 Key 实际返回的模型，例如 `gpt-6-astra` **仅在列表中出现时选择**。登录成功不等于 Key 有余额或已通过真实推理。
 
-默认端点是 `https://www.string.ink/v1`，全新安装无需创建 `string-ai.json`。插件使用当前 Key 的 `/v1/models` 目录，与 Pi 内置 OpenAI Responses **完整 ID 精确匹配**的参考模板；未知模型不凭名字猜测。参考模板在名称和状态中有提示，能力未代表 String 实测，Pi 费用估算不是 String 分组账单。
+默认端点是 `https://www.string.ink/v1`，全新安装无需创建 `string-ai.json`。插件使用当前 Key 的 `/v1/models` 目录，与 Pi 内置 OpenAI、Anthropic/Claude、xAI/Grok **完整 ID 精确匹配且无歧义**的参考模板；未知模型不凭名字猜测。参考模板在名称和状态中有提示，能力未代表 String 实测，Pi 费用估算不是 String 分组账单。
 
 辅助命令：
 
@@ -86,7 +88,7 @@ pi
 |---|---|
 | `model_provider = "OpenAI"` | Provider 选择 `string-ai`，不覆盖其他 OpenAI 提供商 |
 | `base_url` | 插件默认 `https://www.string.ink/v1`；原始地址不包含聊天界面的 `@url:` 包装 |
-| `wire_api = "responses"` | 插件固定使用原生 Responses HTTP/SSE，不静默降级到 Chat |
+| `wire_api = "responses"` | 对应模型使用原生 Responses HTTP/SSE；其他模型按档案 api 使用 Messages 或 Chat Completions，不按失败自动切换 |
 | `model` | `/model` 从本 Key 当前可见列表选择 |
 | `model_reasoning_effort = "xhigh"` | 由 Pi 的 thinking 设置控制；模板支持且服务允许时可用 `--thinking xhigh` |
 | `disable_response_storage = true` | 经插件自身请求路径保持 `store:false`；不等于服务无日志、Pi 不保存会话 |
@@ -109,11 +111,11 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 ```json
 {
   "version": 1,
-  "useBuiltinOpenAIModels": true
+  "useBuiltinModels": true
 }
 ```
 
-然后 `/reload` 并刷新。不要覆盖自己已有的完整配置；插件不会代删文件。显式档案优先于参考模板；保留显式 `models` 且不启用参考模板时，仍按显式列表工作。
+然后 `/reload` 并刷新。旧 `useBuiltinOpenAIModels` 仍仅开启 OpenAI，不自动扩展；新 `useBuiltinModels` 才覆盖上述三个来源。别名模型可以提供完整能力档案并设置 `api`（`openai-responses`、`anthropic-messages` 或 `openai-completions`），未声明时保持旧 Responses 行为。不要覆盖自己已有的完整配置；插件不会代删文件。显式档案优先于参考模板；保留显式 `models` 且不启用参考模板时，仍按显式列表工作。
 
 使用自定义端点时，参考模板默认关闭，需要主动开启或提供完整有来源的档案。不要把其他服务的 Key 误用于默认 String AI 端点。
 
@@ -125,15 +127,17 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 {
   "version": 1,
   "baseUrl": "https://ai.qpcmqam.cn/v1",
-  "useBuiltinOpenAIModels": true
+  "useBuiltinModels": true
 }
 ```
 
-`useBuiltinOpenAIModels: true` 不能省略：备用域名目前按显式自定义端点处理，否则不会默认启用参考模型。配置不包含 Key；修改后重启 Pi 或 `/reload`，执行 `/string-ai-refresh` 和 `/string-ai-status`，再进入 `/model`。端点切换本身不证明该 Key 在备用站点有效；不会自动修改用户认证或配置。恢复主地址时将 `baseUrl` 改回 `https://www.string.ink/v1`。
+`useBuiltinModels: true` 不能省略：备用域名目前按显式自定义端点处理，否则不会默认启用参考模型。配置不包含 Key；修改后重启 Pi 或 `/reload`，执行 `/string-ai-refresh` 和 `/string-ai-status`，再进入 `/model`。端点切换本身不证明该 Key 在备用站点有效；不会自动修改用户认证或配置。恢复主地址时将 `baseUrl` 改回 `https://www.string.ink/v1`。
 
 ### 登录后模型列表为空
 
 模型选择面板中的输入框用于搜索，不能执行 `/login` 等命令。先按 `Esc` 退出面板，在主输入框运行 `/string-ai-refresh`，再运行 `/string-ai-status`。`Saved API key` 仅说明凭据已保存；原版 Pi 对无内置默认模型的自定义 Provider 提示 `no default model`，不等同 Key 无效。没有模型时先看插件诊断，不要反复登录，也不要用同名 `models.json` 覆盖绕过目录。
+
+`Warning: No models available` 是另一条提示：Pi 初始化时目录尚未刷新就可能把它加入界面历史，后来选择成功不会删除旧消息。以 `/string-ai-status` 当前可用数量和最近目录错误为准。可用为 0 且未知大于 0 时，是模板/档案未匹配；不要把它误报为 Key 错误。此 PR 不修改宿主 UI、后台切模或默认配置。
 
 ## 故障与安全范围
 

@@ -279,3 +279,30 @@ test('H01 帮助给出普通Key原生登录的最短流程', async () => {
     assert.deepEqual(files(), before);
   });
 });
+
+
+test('H07 帮助准确区分当前多协议目录与历史启动警告', async () => {
+  await withExtension(async ({ command, notices }) => {
+    await command('string-ai-help');
+    const message = notices.at(-1)!.message;
+    assert.match(message, /OpenAI.*Claude.*Grok/);
+    assert.match(message, /useBuiltinModels/);
+    assert.match(message, /No models available.*启动.*历史/);
+    assert.match(message, /string-ai-status/);
+  });
+});
+
+test('S04 当前可用时澄清历史警告，未知档案为零可用时给出具体排查', async () => {
+  await withExtension(async ({ command, notices, registry, setStatus }) => {
+    registry.getProviderAuthStatus = () => ({ configured: true });
+    registry.getAvailable = () => [{ provider: 'string-ai' }];
+    setStatus({ ...emptyStatus, configured: true, modelCount: 1, checkedAt: 1 });
+    await command('string-ai-status');
+    assert.match(notices.at(-1)!.message, /当前已有可用模型.*历史启动警告/);
+    registry.getAvailable = () => [];
+    setStatus({ ...emptyStatus, configured: true, modelCount: 0, unknownCount: 2, checkedAt: 1 });
+    await command('string-ai-status');
+    assert.match(notices.at(-1)!.message, /目录已返回.*useBuiltinModels.*api/);
+    assert.equal(notices.at(-1)!.level, 'warning');
+  });
+});

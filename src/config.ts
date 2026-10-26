@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+export type StringAiApi = 'openai-responses' | 'anthropic-messages' | 'openai-completions';
+
 export interface ModelProfile {
+  api?: StringAiApi;
   id: string;
   name: string;
   contextWindow: number;
@@ -22,6 +25,7 @@ export interface StringAiConfig {
   baseUrl?: string;
   models: ModelProfile[];
   useBuiltinOpenAIModels?: boolean;
+  useBuiltinModels?: boolean;
   allowInsecureLocalhost: boolean;
   timeoutMs: number;
 }
@@ -55,6 +59,7 @@ export function parseConfig(raw: unknown): StringAiConfig {
     'allowInsecureLocalhost',
     'timeoutMs',
     'useBuiltinOpenAIModels',
+    'useBuiltinModels',
   ]);
   if (value.version !== 1) invalidConfig();
   const timeoutMs = value.timeoutMs === undefined ? 10000 : value.timeoutMs;
@@ -76,9 +81,14 @@ export function parseConfig(raw: unknown): StringAiConfig {
   // 仅官网默认配置自动启用；显式模型列表（含空列表）保留原有安全门。
   const useBuiltinOpenAIModels =
     value.useBuiltinOpenAIModels === undefined
-      ? baseUrl === 'https://www.string.ink/v1' && value.models === undefined
+      ? value.useBuiltinModels === undefined && baseUrl === 'https://www.string.ink/v1' && value.models === undefined
       : value.useBuiltinOpenAIModels;
   if (typeof useBuiltinOpenAIModels !== 'boolean') invalidConfig();
+  // 新默认覆盖已支持的原生系列；旧显式开关保留 OpenAI-only 语义。
+  const useBuiltinModels = value.useBuiltinModels === undefined
+    ? value.useBuiltinOpenAIModels === undefined && baseUrl === 'https://www.string.ink/v1' && value.models === undefined
+    : value.useBuiltinModels;
+  if (typeof useBuiltinModels !== 'boolean') invalidConfig();
   const models = value.models === undefined ? [] : value.models;
   if (
     !Array.isArray(models) ||
@@ -93,6 +103,7 @@ export function parseConfig(raw: unknown): StringAiConfig {
     baseUrl,
     models: profiles,
     useBuiltinOpenAIModels,
+    useBuiltinModels,
     allowInsecureLocalhost,
     timeoutMs,
   };
@@ -138,7 +149,8 @@ function parseProfile(raw: unknown): ModelProfile {
     'cost',
     'evidence',
   ];
-  knownFields(value, fields);
+  knownFields(value, [...fields, 'api']);
+  if (value.api !== undefined && !['openai-responses', 'anthropic-messages', 'openai-completions'].includes(value.api as string)) invalidConfig();
   if (fields.some((field) => !Object.hasOwn(value, field))) invalidConfig();
   if (
     typeof value.id !== 'string' ||
