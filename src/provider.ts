@@ -105,6 +105,8 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
     model.provider === 'string-ai' &&
     models.some((item) => item.id === model.id && item.api === model.api && item.baseUrl === model.baseUrl);
   const assertRequest = (model: Model<Api>, options?: StreamOptions) => {
+    if (model.api === 'anthropic-messages' && options && 'client' in options && options.client !== undefined)
+      throw new Error('String AI 不允许传入外部 client，请使用受控传输。');
     if (options?.transport && !['auto', 'sse'].includes(options.transport))
       throw new Error('String AI 仅支持 HTTP/SSE。');
     if (
@@ -125,16 +127,31 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
     model: Model<Api>,
     options?: T,
   ): T & StreamOptions => {
-    const modelId = model.id;
+    // 回调可修改展示属性，但请求身份与协议规则以初始快照为准。
+    const identity = Object.freeze({
+      id: model.id, api: model.api, provider: model.provider, baseUrl: model.baseUrl, type: model.type,
+    });
+    const includeEncryptedReasoning = identity.api === 'openai-responses'
+      && model.reasoning && xaiReferenceIds.has(identity.id);
+    let callbackModel = model;
+    const assertIdentity = () => {
+      for (const current of [model, callbackModel]) {
+        if (current.id !== identity.id || current.api !== identity.api
+          || current.provider !== identity.provider || current.baseUrl !== identity.baseUrl
+          || current.type !== identity.type) {
+          throw new Error('String AI 请求身份不得在回调或序列化期间改变。');
+        }
+      }
+    };
     const assertPayload = (payload: unknown) => {
       if (
         typeof payload !== 'object' ||
         payload === null ||
         !('model' in payload) ||
-        payload.model !== modelId ||
+        payload.model !== identity.id ||
         !('stream' in payload) ||
         payload.stream !== true ||
-        (model.api === 'openai-responses' && (!('store' in payload) || payload.store !== false))
+        (identity.api === 'openai-responses' && (!('store' in payload) || payload.store !== false))
       ) {
         throw new Error(
           'String AI 最终请求必须保持已确认的模型、stream=true；Responses 必须 store=false。',
@@ -143,21 +160,26 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
     };
     return {
       ...options,
+      // 不允许调用方自带 SDK 客户端替换受控 fetch 路径。
+      ...(identity.api === 'anthropic-messages' ? { client: undefined } : {}),
       transport: 'sse',
       maxRetries: 0,
       onPayload: async (payload, requestModel) => {
         // 原生 xAI 适配器按 provider 名补加此字段；保留语义而不伪装 Provider。
-        if (model.api === 'openai-responses' && model.reasoning && xaiReferenceIds.has(model.id)) {
+        if (includeEncryptedReasoning) {
           const body = payload as { include?: string[] };
           body.include = [...new Set([...(body.include ?? []), 'reasoning.encrypted_content'])];
         }
+        callbackModel = requestModel;
         const replacement = await options?.onPayload?.(payload, requestModel);
+        assertIdentity();
         const finalPayload = replacement === undefined ? payload : replacement;
         assertPayload(finalPayload);
         return finalPayload;
       },
       fetch: (input, init) => {
-        assertRequest(model, options);
+        assertIdentity();
+        assertRequest({ ...model, ...identity }, options);
         // 检查原生SDK已经序列化的原文，不再次调用toJSON或改写合法字段。
         let payload: unknown;
         try {

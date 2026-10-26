@@ -3,6 +3,9 @@
 ## 未发布：多协议模型发现修复
 
 - 默认精确参考模板扩展至 OpenAI、Anthropic/Claude、xAI/Grok；显式模型档案可指定 `api`，未知 ID 与歧义 ID 不猜测。
+- 固定初始请求身份（id/api/provider/baseUrl/type），在用户回调完成后及发送前拒绝变化；原回调仍仅调用一次，最终请求约束不随可变模型对象改变。
+- Messages 拒绝外部 `options.client`，保留受控 fetch，不能用自带 SDK client 绕开终检。
+- 显式档案新增最小 `compat` 白名单：Messages 仅 `forceAdaptiveThinking: true`、`supportsTemperature: false`，Responses 仅 `supportsLongCacheRetention: false`；限定协议和字面值，别名自行声明，不从前缀推断。旧档案省略字段维持原语义；不开放任意 compat、thinkingLevelMap、fallback 或认证 headers。
 - 新增 `useBuiltinModels`；保留旧 `useBuiltinOpenAIModels` 的 OpenAI-only 语义以及显式空 `models` 的限制。
 - 复用 Pi 原生 Responses / Anthropic Messages / Chat Completions，按模型单一协议发送；修正 Messages 的 `/v1` 地址拼接，保持 Key/端点隔离、请求体终检、禁内部重试。
 - 保留 Claude adaptive thinking 与温度限制、Grok 缓存限制与加密推理字段；不整包继承官方 compat/fallback，不改变 `string-ai` 身份。

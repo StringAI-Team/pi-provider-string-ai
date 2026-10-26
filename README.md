@@ -111,7 +111,18 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 
 `example.invalid` 是不可用示例，必须换成你明确选择的端点；它不是 String AI 地址。自定义端点默认不启用参考模板，需显式选择。远程端点必须 HTTPS；测试回环 HTTP 另需 `allowInsecureLocalhost: true`。插件不验证自定义服务的实际能力或信任度。
 
-完整显式档案 `models` 支持：`id`、`name`、`contextWindow`、`maxTokens`、`reasoning`、`input`、`cost`（四项每百万 token 费用）、`evidence`，以及可选 `api`（`openai-responses` / `anthropic-messages` / `openai-completions`）。旧档案未填 `api` 时仍按 Responses 处理；需要别名或协议覆盖时，在插件自己的完整档案中明确声明，不修改同名 `models.json`。资料须有来源，未知费用不能填零冒充免费。显式档案中的原始 ID 不重命名、不纠正，重复 ID 拒绝。
+完整显式档案 `models` 支持：`id`、`name`、`contextWindow`、`maxTokens`、`reasoning`、`input`、`cost`（四项每百万 token 费用）、`evidence`，以及可选 `compat` 和 `api`（`openai-responses` / `anthropic-messages` / `openai-completions`）。旧档案未填 `api` 时仍按 Responses 处理；需要别名或协议覆盖时，在插件自己的完整档案中明确声明，不修改同名 `models.json`。资料须有来源，未知费用不能填零冒充免费。显式档案中的原始 ID 不重命名、不纠正，重复 ID 拒绝。
+
+显式档案的可选 `compat` 仅接受以下严格白名单，不整包开放原生适配器选项：
+
+| `api` | 可声明字段 | 唯一允许值 |
+| --- | --- | --- |
+| `anthropic-messages` | `forceAdaptiveThinking` | `true` |
+| `anthropic-messages` | `supportsTemperature` | `false` |
+| `openai-responses`（含未填 `api` 的旧档案） | `supportsLongCacheRetention` | `false` |
+
+例如，需要 adaptive thinking 且禁止温度的 Messages 别名，可在完整档案中显式声明 `"api": "anthropic-messages", "compat": { "forceAdaptiveThinking": true, "supportsTemperature": false }`；需要推理时仍须声明 `reasoning: true` 并由调用方启用推理。别名不按 `claude-` / `grok-` 前缀猜测能力，也不自动继承同品牌参考模板。省略 `compat` 或其中某字段保留原有缺省语义，不自动补限制。Chat Completions 不接受 `compat`；跨协议字段、相反布尔值、未知字段及非对象均拒绝。显式档案仍不开放 `thinkingLevelMap`、`fallback`、认证 headers 或任意 compat；能力声明须由用户据实际服务资料确认。
+
 
 ## 故障提示
 
@@ -127,7 +138,7 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 ## 安全和兼容边界
 
 - 支持 Responses、Anthropic Messages、Chat Completions 的原生 HTTP/SSE 适配器；宿主默认 `auto` 选择 SSE，显式 WebSocket 拒绝。每个模型按档案选定单一协议，不因失败跨协议、模型或 Key 重发。
-- 经插件自身的请求路径校验模型 ID、协议、端点和最终 `model`、`stream:true`；Responses 额外要求 `store:false`，Messages 不混入该字段。`store:false` **不等于服务无日志或 Pi 不保存会话**。
+- 经插件自身的请求路径固定初始模型 ID、协议、provider、端点和类型；原 `onPayload` 恰好调用一次并 await，回调完成后及实际发送前拒绝身份变动。最终 `model`、`stream:true` 按初始快照校验；Responses 额外要求 `store:false`，Messages 不混入该字段。Messages 拒绝调用方传入的外部 `options.client`，防止替换受控 fetch。`store:false` **不等于服务无日志或 Pi 不保存会话**。
 - 参考模板仅白名单保留必要请求语义：Claude adaptive thinking/禁温度标记、Grok 禁长缓存标记及加密推理字段；不继承官方端点、认证、fallback 或会话扩展，也不把 `string-ai` 伪装为上游 Provider。
 - Provider 禁用内部重试，但 Pi agent 层、其他扩展和手工重试是另一层；限额测试可在自己的设置中禁用 agent 重试，不能声称全局零重复计费。
 - 模型目录只在内存中保存，不从磁盘恢复；换 Key/端点隔离目录，401/403 清除可用性。重启离线没有模型可选。

@@ -5,6 +5,11 @@ export type StringAiApi = 'openai-responses' | 'anthropic-messages' | 'openai-co
 
 export interface ModelProfile {
   api?: StringAiApi;
+  compat?: {
+    forceAdaptiveThinking?: true;
+    supportsTemperature?: false;
+    supportsLongCacheRetention?: false;
+  };
   id: string;
   name: string;
   contextWindow: number;
@@ -149,8 +154,20 @@ function parseProfile(raw: unknown): ModelProfile {
     'cost',
     'evidence',
   ];
-  knownFields(value, [...fields, 'api']);
+  knownFields(value, [...fields, 'api', 'compat']);
   if (value.api !== undefined && !['openai-responses', 'anthropic-messages', 'openai-completions'].includes(value.api as string)) invalidConfig();
+  if (Object.hasOwn(value, 'compat')) {
+    const compat = object(value.compat);
+    const api = value.api ?? 'openai-responses';
+    if (api === 'openai-completions') invalidConfig();
+    const restrictions = api === 'anthropic-messages'
+      ? { forceAdaptiveThinking: true, supportsTemperature: false }
+      : { supportsLongCacheRetention: false };
+    knownFields(compat, Object.keys(restrictions));
+    for (const [key, expected] of Object.entries(restrictions)) {
+      if (Object.hasOwn(compat, key) && compat[key] !== expected) invalidConfig();
+    }
+  }
   if (fields.some((field) => !Object.hasOwn(value, field))) invalidConfig();
   if (
     typeof value.id !== 'string' ||
