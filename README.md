@@ -1,14 +1,18 @@
 # String AI Pi Provider
 
-为**官方 Pi** 增加 `string-ai` 提供商：复用原生 API Key 登录、模型选择、Responses 流式适配器和文件/终端工具，不新增网关或定制 Agent。
+为**官方 Pi** 增加 `string-ai` 提供商：复用原生 API Key 登录、模型选择、原生多协议流式适配器和文件/终端工具，不新增网关或定制 Agent。
 
 **测试版 `0.1.0-beta.2`，使用 npm `beta` 渠道，不是稳定版。** 真实 String AI 模型调用尚未完成验收，官方 Pi 1.4.0 的 SEC-01 限制仍存在（见下方安全边界）。仅建议在独立测试目录使用限额、可撤销的普通 API Key 试用；不把回环模拟结果或 npm 可安装当成生产可用性保证。
+
+## 当前分支：多协议修复（未发布）
+
+本分支修复 Claude/Grok 被 OpenAI-only 模板过滤的问题，新增 Messages 与 Chat Completions 适配。**尚未发布 npm，包版本保持 `0.1.0-beta.2`；下面的 npm 安装命令仍取得旧版，不包含本节修复。** 本分支测试请引用本地源码目录，且不要与 npm 来源重复加载；插件不会代改现有用户安装或认证。
 
 ## 本机真实试用
 
 ### 1. 官网创建 Key
 
-在 `https://www.string.ink/` 创建普通 API Key，选择支持 **Responses、第三方客户端和目标模型** 的分组。分组已绑定 Key，插件不再要求选分组，也不发送额外 `group` 参数。不要使用 WebChat 内部 Key 或浏览器登录态。
+在 `https://www.string.ink/` 创建普通 API Key，选择支持 **目标模型协议（Responses、Messages 或 Chat Completions）、第三方客户端和目标模型** 的分组。分组已绑定 Key，插件不再要求选分组，也不发送额外 `group` 参数。不要使用 WebChat 内部 Key 或浏览器登录态。
 
 ### 2. 在官方 Pi 安装插件
 
@@ -64,7 +68,7 @@ Pi TUI 登录成功后自动刷新模型；从 `/model` 选择 `string-ai` 下�
 可选模型来自**当前 Key 的服务目录**，不是 Pi 内置模型全集。模型 ID 必须精确匹配，不按前缀、`owned_by` 或显示名猜测能力。
 
 1. 显式配置的 String AI 模型档案优先。
-2. 默认官方端点、且未显式提供 `models` 时，可复用 Pi 内置 OpenAI Responses 同 ID 的**兼容参考模板**。名称有“Pi参考”标记，状态有参考模型数量。
+2. 当前分支在默认官方端点、未显式提供 `models` 或旧模板开关时，精确匹配 Pi 内置 OpenAI、Anthropic（Claude）、xAI（Grok）的**兼容参考模板**。跨来源同 ID 有歧义时不自动注册。名称有“Pi参考”标记，状态有参考模型数量；这不是支持任意系列或任意别名的保证。
 3. 未匹配模型保持不可选；不会给未知模型虚构上下文、输出上限或免费价格。
 
 **参考模板不是 String 实测能力；Pi 显示的费用是上游参考估算，不是当前 Key 分组的结算账单。** 实际费用、限额、路由与可用能力以官网和该 Key 的真实调用为准。参考模板保留原生推理档位和费用阶梯，但不复制上游请求头、地址、采样参数或专有兼容开关。
@@ -84,13 +88,13 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 ```json
 {
   "version": 1,
-  "useBuiltinOpenAIModels": true
+  "useBuiltinModels": true
 }
 ```
 
-不要用此例覆盖自己的其他设置。保留 `models` 而不启用参考模板时，只使用显式档案。
+不要用此例覆盖自己的其他设置。新开关 `useBuiltinModels` 启用上述三个模型系列；旧 `useBuiltinOpenAIModels` 仍保留 OpenAI-only 语义，不静默扩大已有明确配置。显式 `useBuiltinModels: false` 且未单独启用旧开关时关闭参考模板。保留 `models` 而不启用参考模板时，只使用显式档案。
 
-已确认的备用地址是 `https://ai.qpcmqam.cn/v1`，仅手动切换，不自动跨域重发。使用时在 `string-ai.json` 同时设置 `baseUrl` 为该地址和 `useBuiltinOpenAIModels: true`；不填写 Key，修改后 `/reload`、`/string-ai-refresh`。默认主地址保持不变。
+已确认的备用地址是 `https://ai.qpcmqam.cn/v1`，仅手动切换，不自动跨域重发。使用时在 `string-ai.json` 同时设置 `baseUrl` 为该地址和 `useBuiltinModels: true`；不填写 Key，修改后 `/reload`、`/string-ai-refresh`。默认主地址保持不变。
 
 若停在 `/model` 面板，先按 `Esc` 回主输入框再输入命令；面板内输入会作为模型搜索文字。
 
@@ -100,29 +104,31 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 {
   "version": 1,
   "baseUrl": "https://api.example.invalid/v1",
-  "useBuiltinOpenAIModels": true,
+  "useBuiltinModels": true,
   "timeoutMs": 10000
 }
 ```
 
 `example.invalid` 是不可用示例，必须换成你明确选择的端点；它不是 String AI 地址。自定义端点默认不启用参考模板，需显式选择。远程端点必须 HTTPS；测试回环 HTTP 另需 `allowInsecureLocalhost: true`。插件不验证自定义服务的实际能力或信任度。
 
-完整显式档案 `models` 支持：`id`、`name`、`contextWindow`、`maxTokens`、`reasoning`、`input`、`cost`（四项每百万 token 费用）、`evidence`。资料须有来源，未知费用不能填零冒充免费。显式档案中的原始 ID 不重命名、不纠正，重复 ID 拒绝。
+完整显式档案 `models` 支持：`id`、`name`、`contextWindow`、`maxTokens`、`reasoning`、`input`、`cost`（四项每百万 token 费用）、`evidence`，以及可选 `api`（`openai-responses` / `anthropic-messages` / `openai-completions`）。旧档案未填 `api` 时仍按 Responses 处理；需要别名或协议覆盖时，在插件自己的完整档案中明确声明，不修改同名 `models.json`。资料须有来源，未知费用不能填零冒充免费。显式档案中的原始 ID 不重命名、不纠正，重复 ID 拒绝。
 
 ## 故障提示
 
 - **401**：Key 无效、过期或撤销；重新登录，不输出 Key。
 - **403**：检查分组、协议、模型或第三方客户端权限；不伪装 Codex 绕过。
 - **429**：检查限流、并发和额度，不跨 Key 或协议重试。
-- **无可用模型**：区分服务返回空目录与缺能力档案；查看 `/string-ai-status`。
+- **无可用模型**：`/string-ai-status` 的当前数量才是诊断依据。可用为 0、未知大于 0 且无目录错误，表示目录已返回但模板/档案未匹配；检查新 `useBuiltinModels` 或补充有来源且包含 `api` 的档案。空目录与 401/403 是不同原因。
+- **选模后仍看见 `Warning: No models available`**：Pi 1.4.0 启动时目录尚未刷新即可追加该历史提示，选择成功不会删除它；当前已有可用模型时状态命令会澄清。此修复不修改宿主或伪造模型消红字，亦不把真实目录失败掩盖为历史提示。`no default model` 是另一条宿主提示。
 - **服务/网络/超时**：诊断不回显原始服务错误体；同身份旧目录可标为过期，但不算新刷新成功。
 - **离线模式**：`PI_OFFLINE` 只要存在（包括空字符串、`0`）便阻止手动刷新。恢复联网需移除变量。
 - **Windows 找不到 Bash**：这是 Pi 工具环境问题；在当前 PowerShell 将实际 Git `bin` 目录加到 PATH。本机示例 `$env:Path = 'D:\Git\bin;' + $env:Path`，不要在其他机器照抄路径。
 
 ## 安全和兼容边界
 
-- 固定 Responses HTTP/SSE；宿主默认 `auto` 选择 SSE，显式 WebSocket 拒绝。不静默跨协议、模型或 Key 重发。
-- 经插件自身的请求路径校验最终 `model`、`stream:true`、`store:false`；`store:false` **不等于服务无日志或 Pi 不保存会话**。
+- 支持 Responses、Anthropic Messages、Chat Completions 的原生 HTTP/SSE 适配器；宿主默认 `auto` 选择 SSE，显式 WebSocket 拒绝。每个模型按档案选定单一协议，不因失败跨协议、模型或 Key 重发。
+- 经插件自身的请求路径校验模型 ID、协议、端点和最终 `model`、`stream:true`；Responses 额外要求 `store:false`，Messages 不混入该字段。`store:false` **不等于服务无日志或 Pi 不保存会话**。
+- 参考模板仅白名单保留必要请求语义：Claude adaptive thinking/禁温度标记、Grok 禁长缓存标记及加密推理字段；不继承官方端点、认证、fallback 或会话扩展，也不把 `string-ai` 伪装为上游 Provider。
 - Provider 禁用内部重试，但 Pi agent 层、其他扩展和手工重试是另一层；限额测试可在自己的设置中禁用 agent 重试，不能声称全局零重复计费。
 - 模型目录只在内存中保存，不从磁盘恢复；换 Key/端点隔离目录，401/403 清除可用性。重启离线没有模型可选。
 - **原版 Pi 1.4.0 的 SEC-01 限制仍存在**：同名 `models.json` 覆盖可能导致宿主全局 adapter 绕过插件检查。不要为 `string-ai` 再叠加模型、端点或协议覆盖；高级配置使用插件自身配置。插件不是其他扩展或用户代码的安全沙箱，服务端仍须校验 Key/分组/模型/额度。

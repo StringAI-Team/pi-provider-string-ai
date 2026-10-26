@@ -1,5 +1,15 @@
 # 变更记录
 
+## 未发布：多协议模型发现修复
+
+- 默认精确参考模板扩展至 OpenAI、Anthropic/Claude、xAI/Grok；显式模型档案可指定 `api`，未知 ID 与歧义 ID 不猜测。
+- 新增 `useBuiltinModels`；保留旧 `useBuiltinOpenAIModels` 的 OpenAI-only 语义以及显式空 `models` 的限制。
+- 复用 Pi 原生 Responses / Anthropic Messages / Chat Completions，按模型单一协议发送；修正 Messages 的 `/v1` 地址拼接，保持 Key/端点隔离、请求体终检、禁内部重试。
+- 保留 Claude adaptive thinking 与温度限制、Grok 缓存限制与加密推理字段；不整包继承官方 compat/fallback，不改变 `string-ai` 身份。
+- 帮助与状态区分真实零模型、缺档案、宿主快照未就绪以及历史启动 `No models available` 警告；不修改宿主、不自动切模或写默认。
+- 新增回环协议、真实 manifest 加载与文件工具闭环回归；真实服务未调用，原生宿主既有 SEC-01 失败不在本次修复范围。
+- 本次仅提交 PR，不发布 npm、不创建版本标签，manifest 版本不变。
+
 ## 0.1.0-beta.2（2026-10-26）
 
 - 新增只读 `/string-ai-model` 操作说明；有效目录与宿主快照就绪后，对空闲且未选模的 TUI 会话提示一次，保留现有选择。

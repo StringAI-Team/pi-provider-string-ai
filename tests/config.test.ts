@@ -19,6 +19,7 @@ const defaults = {
   baseUrl: 'https://www.string.ink/v1',
   models: [],
   useBuiltinOpenAIModels: true,
+  useBuiltinModels: true,
   allowInsecureLocalhost: false,
   timeoutMs: 10000,
 };
