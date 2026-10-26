@@ -19,6 +19,28 @@ test('H02 帮助说明分组绑定与手动刷新用途', async () => {
   });
 });
 
+test('H06 帮助明确只读引导，不承诺插件选模或保存', async () => {
+  await withExtension(async ({ command, notices }) => {
+    await command('string-ai-help');
+    const message = notices.at(-1)!.message;
+    assert.match(message, /插件不切换模型、不写默认设置/);
+    assert.match(message, /Ctrl\+S.*保存默认/);
+    assert.doesNotMatch(message, /仅一个可用模型时选择|保存全局默认需单独确认/);
+  });
+});
+
+test('R03 刷新成功只指向原生选模保存，不承诺插件代办', async () => {
+  await withExtension(async ({ command, notices, registry, setStatus }) => {
+    registry.getProviderAuthStatus = () => ({ configured: true });
+    setStatus({ ...emptyStatus, configured: true, modelCount: 2, checkedAt: 1 });
+    await command('string-ai-refresh');
+    const message = notices.at(-1)!.message;
+    assert.match(message, /string-ai-model.*原生.*提示/);
+    assert.match(message, /Ctrl\+S/);
+    assert.doesNotMatch(message, /选择并确认保存默认/);
+  });
+});
+
 test('H03 帮助明确终端暴露与服务端日志边界', async () => {
   await withExtension(async ({ command, notices }) => {
     await command('string-ai-help');
@@ -210,6 +232,7 @@ async function withExtension(run: (fixture: {
   try {
     const { default: extension } = await import('../src/index.js');
     extension({
+      on: () => () => {},
       registerProvider: (provider: StringAiProvider) => providers.push(provider),
       registerCommand: (name: string, command: Command) => commands.set(name, command),
     } as unknown as ExtensionAPI);
@@ -249,7 +272,7 @@ test('H01 帮助给出普通Key原生登录的最短流程', async () => {
     assert.match(message, /https:\/\/www\.string\.ink/);
     assert.match(message, /普通 API Key/);
     assert.match(message, /Responses.*第三方客户端/);
-    assert.match(message, /\/login string-ai → \/model/);
+    assert.match(message, /\/login string-ai → 等待目录刷新和选模引导/);
     assert.match(message, /登录.*自动刷新/);
     assert.match(message, /仅在 Pi 原生 \/login string-ai/);
     assert.doesNotMatch(message, /不应回显的命令参数/);

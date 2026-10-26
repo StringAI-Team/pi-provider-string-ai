@@ -28,6 +28,8 @@ export interface StringAiProvider extends Provider<'openai-responses'> {
   /** 本地宿主在任何组合分发前调用；同步拒绝，不能替代原生 payload 终检。 */
   validateRequest(model: Model<Api>, options?: StreamOptions): void;
   getStatus(): StringAiStatus;
+  /** 仅在有效目录发布后通知插件；监听器不能阻塞或改变刷新结果。 */
+  onCatalogReady(listener: () => void): () => void;
 }
 
 /** 复用 Pi 原生认证和 Responses 适配器，不自行转换协议。 */
@@ -38,6 +40,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       ...config,
       baseUrl: normalizeBaseUrl(config.baseUrl, config.allowInsecureLocalhost),
     };
+  const catalogListeners = new Set<() => void>();
   let generation = 0;
   let authGeneration = 0;
   let resolvedKey: string | undefined;
@@ -65,7 +68,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       interaction.notify({
         type: 'info',
         message:
-          '请在 String 官网创建普通 API Key 时选择支持 Responses 和第三方客户端的分组；Pi 无需再传 group。Pi参考模型能力与费用仅为兼容参考，非 String 能力确认或 String 账单。Pi 1.4 的 secret 输入是非遮罩输入，请不要录屏或共享终端。',
+          '请在 String 官网创建普通 API Key 时选择支持 Responses 和第三方客户端的分组；Pi 无需再传 group。Pi参考模型能力与费用仅为兼容参考，非 String 能力确认或 String 账单。Pi 1.4 的 secret 输入是非遮罩输入，请不要录屏或共享终端。保存 Key 后等目录刷新和选模引导，也可用 /string-ai-model 查看操作提示；在原生 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。插件不切模、不写设置。宿主首次 no default model 红字只是未设内置默认的提示，不等于认证失败；真实目录或权限错误仍需检查。',
       });
       // 提示后仍调用原生登录；凭据持久化与取消语义由 Pi 管理。
       if (!nativeAuth.login) throw new Error('String AI 原生 API Key 登录不可用。');
@@ -191,6 +194,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
   return {
     ...provider,
     validateRequest: assertRequest,
+    onCatalogReady: (listener) => { catalogListeners.add(listener); return () => { catalogListeners.delete(listener); }; },
     getModels: () => (visible() ? structuredClone(models) : []),
     getAllModels: () => (visible() ? structuredClone(models) : []),
     filterModels: (items, credential) => (allowed(credential) ? items.filter(knownModel) : []),
@@ -327,7 +331,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
           },
         ];
       });
-      await publish(() => {
+      const published = await publish(() => {
         catalogKey = key;
         catalogEndpoint = baseUrl;
         models = discovered;
@@ -338,6 +342,11 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
           checkedAt: Date.now(),
         };
       });
+      if (published) {
+        for (const listener of catalogListeners) {
+          try { listener(); } catch { /* UI 订阅失败不改变目录刷新结果。 */ }
+        }
+      }
     },
   };
 }

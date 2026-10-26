@@ -18,6 +18,7 @@ test('入口仅注册String AI且无配置时不联网或修改其他凭据', as
   const registered: Provider[] = [];
   const commands = new Map<string, unknown>();
   const pi = {
+    on: () => () => {},
     registerProvider: (provider: Provider) => registered.push(provider),
     registerCommand: (name: string, command: unknown) => commands.set(name, command),
   } as unknown as ExtensionAPI;

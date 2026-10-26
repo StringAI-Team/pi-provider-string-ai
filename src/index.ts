@@ -2,6 +2,7 @@ import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { CatalogError } from './catalog.js';
 import { loadConfig } from './config.js';
 import { createStringAiProvider } from './provider.js';
+import { registerModelSelection } from './model-selection.js';
 
 /** 只展示固定诊断文本，不回显服务响应、凭据或任意错误正文。 */
 function catalogErrorDescription(code?: string): string {
@@ -40,12 +41,15 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
   const config = loadConfig(getAgentDir());
   const provider = createStringAiProvider(config);
   pi.registerProvider(provider);
+  registerModelSelection(pi, provider);
   pi.registerCommand('string-ai-help', {
     description: '查看 String AI 接入帮助，不发送网络请求',
     handler: async (_args, ctx) => {
       ctx.ui.notify([
         'String AI：在官网 https://www.string.ink 创建普通 API Key，选择支持 Responses 及第三方客户端的分组。',
-        '最短流程：官网创建 Key → /login string-ai → /model。TUI 登录后会自动刷新该 Provider。',
+        '最短流程：官网创建 Key → /login string-ai → 等待目录刷新和选模引导。TUI 登录后会自动刷新该 Provider。也可用 /string-ai-model；原生 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。',
+        '已有正常模型保留；无论候选数量多少，均由你在原生 /model 中选择。插件不切换模型、不写默认设置，也不发送推理请求。',
+        'Pi 1.4.0 首次登录可能先显示 no default model 红字，这是宿主未配置内置默认的提示，不等于 Key 无效，也不证明服务端已验证。真实目录/鉴权错误请看 /string-ai-status。',
         'Key 仅在 Pi 原生 /login string-ai 中输入，不要贴到聊天或命令参数。',
         '默认无需 string-ai.json。旧 models:[] 会保持禁用内置参考模板；可删除仅用于旧模板的 models 字段，或显式开启 useBuiltinOpenAIModels，然后 /reload。插件不会代改用户文件；未知模型仍不注册。',
         '/logout 移除 Pi 已保存凭据，但不会清除 STRING_AI_API_KEY 环境变量；若仍生效，请从启动环境移除该环境变量并重启 Pi。',
@@ -83,7 +87,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
             : 'String AI：当前没有可用模型，请检查 Key 分组的模型范围。', 'warning');
           return;
         }
-        ctx.ui.notify(`String AI：刷新完成，可用模型 ${status.modelCount}；缺少能力档案 ${status.unknownCount}。使用 /model 选择。`, 'info');
+        ctx.ui.notify(`String AI：刷新完成，可用模型 ${status.modelCount}；缺少能力档案 ${status.unknownCount}。使用 /string-ai-model 查看原生选模提示；在 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。`, 'info');
       } catch (error) {
         ctx.ui.notify(`String AI：${refreshErrorDescription(error)}`, 'error');
       }

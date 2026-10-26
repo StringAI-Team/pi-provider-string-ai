@@ -1,7 +1,16 @@
 {
   "name": "pi-provider-string-ai",
-  "version": "0.1.0-dev.0",
-  "private": true,
+  "version": "0.1.0-beta.2",
+  "private": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/priestwanderer/pi-provider-string-ai.git"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public",
+    "tag": "beta"
+  },
   "type": "module",
   "description": "String AI Responses provider extension for Pi",
   "license": "UNLICENSED",

@@ -178,6 +178,10 @@ test('原生登录前给出分组、参考费用与非遮罩输入提醒', async
           /共享终端/,
           /1\.4/,
           /非遮罩/,
+          /no default model/,
+          /string-ai-model/,
+          /Ctrl\+S/,
+          /插件不切模、不写设置/,
         ])
           assert.match(text, expected);
         assert.equal(prompt.type, 'secret');
