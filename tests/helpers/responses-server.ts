@@ -24,6 +24,18 @@ export async function startResponsesServer(modelId = fixtureProfile.id) {
         res.end(JSON.stringify({ object: 'list', data: [{ id: modelId }, { id: 'unprofiled-must-not-be-enabled' }] }));
         return;
       }
+      const path = action.path.split('?')[0];
+      if (action.method === 'GET' && ['/v1/sub2api/balance', '/v1/sub2api/billing', '/v1/sub2api/pricing'].includes(path)) {
+        const url = new URL(action.path, 'http://127.0.0.1');
+        if (url.pathname === '/v1/sub2api/pricing') {
+          assert.deepEqual([...url.searchParams.entries()], [['model', modelId]], '价卡仅允许当前模型的精确查询');
+        } else assert.equal(url.search, '', '余额与倍率夹具不接受额外参数');
+        // 明确模拟旧后端未实现元数据；其他方法、路径及推理断言保持严格。
+        action.status = 404;
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 'NOT_FOUND' } }));
+        return;
+      }
       assert.equal(action.method, 'POST');
       assert.equal(action.path, '/v1/responses', 'no chat/completions or other endpoint is permitted');
       const chunks: Buffer[] = [];

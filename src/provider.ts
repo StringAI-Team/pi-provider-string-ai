@@ -12,6 +12,7 @@ import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import { openAIResponsesApi, anthropicMessagesApi, openAICompletionsApi } from '@earendil-works/pi-ai/compat';
 import { normalizeBaseUrl, type StringAiConfig, type StringAiApi } from './config.js';
 import { CatalogError, discoverModels } from './catalog.js';
+import { AccountState } from './account-state.js';
 
 /** 最近一次认证解析与目录检查的脱敏快照；不主动读环境或联网。 */
 export interface StringAiStatus {
@@ -25,6 +26,8 @@ export interface StringAiStatus {
 }
 
 export interface StringAiProvider extends Provider<StringAiApi> {
+  readonly account: AccountState;
+  setAccountEndpoint(baseUrl: string | undefined): void;
   /** 本地宿主在任何组合分发前调用；同步拒绝，不能替代原生 payload 终检。 */
   validateRequest(model: Model<Api>, options?: StreamOptions): void;
   getStatus(): StringAiStatus;
@@ -40,6 +43,8 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       ...config,
       baseUrl: normalizeBaseUrl(config.baseUrl, config.allowInsecureLocalhost),
     };
+  const account = new AccountState(config.timeoutMs);
+  account.identify(undefined, config.baseUrl);
   const catalogListeners = new Set<() => void>();
   let generation = 0;
   let authGeneration = 0;
@@ -90,6 +95,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
           status = { unknownCount: 0, stale: false };
         }
         resolvedKey = result?.auth.apiKey;
+        account.identify(resolvedKey, endpoint);
       }
       return result;
     },
@@ -230,9 +236,17 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
   return {
     ...provider,
     validateRequest: assertRequest,
+    account,
+    setAccountEndpoint: (baseUrl) => {
+      const next = baseUrl ? normalizeBaseUrl(baseUrl, config.allowInsecureLocalhost) : undefined;
+      if (next === endpoint) return;
+      generation++; endpoint = next; models = []; xaiReferenceIds.clear(); hasCatalog = false;
+      catalogKey = undefined; catalogEndpoint = undefined; status = { unknownCount: 0, stale: false };
+      account.identify(resolvedKey, endpoint);
+    },
     onCatalogReady: (listener) => { catalogListeners.add(listener); return () => { catalogListeners.delete(listener); }; },
-    getModels: () => (visible() ? structuredClone(models) : []),
-    getAllModels: () => (visible() ? structuredClone(models) : []),
+    getModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
+    getAllModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
     filterModels: (items, credential) => (allowed(credential) ? items.filter(knownModel) : []),
     filterAllModels: (items, credential) =>
       allowed(credential) ? items.filter(knownModel) : [],
@@ -277,6 +291,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
             authGeneration++;
             resolvedKey = key;
           }
+          account.identify(resolvedKey, endpoint);
           if (catalogEndpoint !== baseUrl || (key && catalogKey !== key)) {
             models = [];
             xaiReferenceIds.clear();
@@ -302,6 +317,8 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
         await publish(() => {
           const revoked = failure.code === 'auth' || failure.code === 'permission';
           if (revoked) {
+            if (failure.code === 'auth') account.clear();
+            else account.revokePricing();
             models = [];
             xaiReferenceIds.clear();
             hasCatalog = false;
