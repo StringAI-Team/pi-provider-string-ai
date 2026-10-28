@@ -2,11 +2,11 @@
 
 为**官方 Pi** 增加 `string-ai` 提供商：复用原生 API Key 登录、模型选择、原生多协议流式适配器和文件/终端工具，不新增网关或定制 Agent。
 
-**测试版 `0.1.0-beta.3`，使用 npm `beta` 渠道，不是稳定版。** 真实 String AI 模型调用尚未完成验收，官方 Pi 1.4.0 的 SEC-01 限制仍存在（见下方安全边界）。仅建议在独立测试目录使用限额、可撤销的普通 API Key 试用；不把回环模拟结果或 npm 可安装当成生产可用性保证。
+**当前正式版 `0.1.0-beta.7`，npm `latest` 和 `beta` 都指向它。** 版本名仍带 beta，不代表全部真实模型和费用场景已验收。官方 Pi 1.4.0 的 SEC-01 限制仍存在（见下方安全边界）。建议使用限额、可撤销的普通 API Key。
 
-## 0.1.0-beta.3 新增功能
+## 0.1.0-beta.7 当前功能
 
-本版包含多协议模型发现修复，以及 CLI 余额和 String 模型价格展示。下面的固定版本与 `@beta` 安装方式适用于已发布版本；本地源码包含尚未发布的修改，不等同于公开 beta.3。**2026-10-28 已用普通 API Key 验证正式服 `https://www.string.ink` 的 `/v1/sub2api/balance` 与 `/v1/sub2api/pricing` 返回 200。** 插件不会代改用户认证或默认模型。
+本版包含多协议模型发现、CLI 余额和价卡，以及三个 DeepSeek Responses 模型。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 使用 `/v1/responses`；价卡为 `account_dependent` 时不显示单价。**2026-10-28 已用普通 API Key 验证正式服 `https://www.string.ink` 的余额、价卡和这三个模型的 Responses 请求。** 插件不会代改用户认证或默认模型。
 
 ## 本机真实试用
 
@@ -20,13 +20,13 @@
 
 ```sh
 pi --version
-pi install npm:pi-provider-string-ai@0.1.0-beta.3
+pi install npm:pi-provider-string-ai@0.1.0-beta.7
 pi list
 ```
 
 若要跟随测试渠道，可安装 `npm:pi-provider-string-ai@beta`。已使用本地目录版本的用户，应先用 `pi remove <原本地插件路径>` 移除原来源，避免重复注册同名 Provider。
 
-当前 `0.1.0-beta.3` 在 Windows / Node `22.23.2`、官方 Pi `1.4.0` 上验证普通插件加载、模拟工具闭环及实际包产物；历史版本还验证过 Node `24.21.0`，本版未重复该环境验收；引擎最低声明为 Node.js `>=22.19.0`，不代表所有满足声明的版本均已实测。开发者仍可使用 `pi install <本地源码目录>` 直接引用源码，不使用项目内 `.runtime` 副本；普通用户使用上方 npm 安装方式。尚未验证的 Pi 版本不属于支持承诺；`peerDependencies: "*"` 遵循 Pi 包规范，不是全版本兼容声明。
+当前 `0.1.0-beta.7` 在 Windows / Node `22.23.2`、官方 Pi `1.4.0` 上验证普通插件加载、模拟工具闭环及实际包产物；历史版本还验证过 Node `24.21.0`，本版未重复该环境验收；引擎最低声明为 Node.js `>=22.19.0`，不代表所有满足声明的版本均已实测。开发者仍可使用 `pi install <本地源码目录>` 直接引用源码，不使用项目内 `.runtime` 副本；普通用户使用上方 npm 安装方式。尚未验证的 Pi 版本不属于支持承诺；`peerDependencies: "*"` 遵循 Pi 包规范，不是全版本兼容声明。
 
 在专用测试项目目录启动 `pi`。已有窗口使用 `/reload` 或重启。
 
@@ -53,9 +53,9 @@ Pi TUI 登录成功后自动刷新模型；从 `/model` 选择 `string-ai` 下�
 
 ## CLI 余额与 String 价格
 
-**当前未发布实现已接入正式服钱包和价卡。** 钱包读 `/v1/sub2api/balance`，价卡读 `/v1/sub2api/pricing`，倍率读 `/v1/sub2api/billing`。状态栏显示“账本余额 <原值> 积分”，模型名显示“积分/百万token”及 Key、模型倍率。服务端字段仍是历史 `USD`，界面不把它显示成美元。价格已含倍率，不再相乘，也不是逐次实扣。
+**当前版本已接入正式服钱包和价卡。** 钱包读 `/v1/sub2api/balance`，价卡读 `/v1/sub2api/pricing`，倍率读 `/v1/sub2api/billing`。状态栏显示“账本余额 <原值> 积分”，模型名显示“积分/百万token”及 Key、模型倍率。服务端字段仍是历史 `USD`，界面不把它显示成美元。价格已含倍率，不再相乘，也不是逐次实扣。
 
-**本地未发布修复：**无可用 Key 时显示“未配置 API Key，请先 /login string-ai”且不查询；有 Key 但未查询时显示“账户信息待查询，尚未验证接口”；离线与本地凭据解析错误分别提示。收到 404 时只显示“接口未找到（404）”，需检查端点、反向代理路由及服务端版本，不能直接断言后端不支持。401、403、限流、网络错误与超时各自区分。这些提示修复尚未进入 npm `0.1.0-beta.3`。尚未手动输入 Key 不代表没有凭据：Pi 可能已保存 Key，或存在 `STRING_AI_API_KEY`。
+无可用 Key 时显示“未配置 API Key，请先 /login string-ai”且不查询；有 Key 但未查询时显示“账户信息待查询，尚未验证接口”；离线与本地凭据解析错误分别提示。收到 404 时只显示“接口未找到（404）”，需检查端点、反向代理路由及服务端版本，不能直接断言后端不支持。401、403、限流、网络错误与超时各自区分。尚未手动输入 Key 不代表没有凭据：Pi 可能已保存 Key，或存在 `STRING_AI_API_KEY`。
 
 只使用现有 `/login string-ai` 的普通 API Key，不增加网站账号登录、OAuth、桌面应用或浏览器步骤。终端状态栏展示账户钱包余额、当前 Key 的有效倍率及更新时间；启动与任务完成后自动查询，运行期间低频刷新。网络失败不阻断模型调用：同一身份的旧数据注明过期，缺失数据不是零；换 Key 或端点不沿用旧账户信息。非交互模式不启动后台轮询，离线模式不发送这些查询。
 
@@ -73,7 +73,7 @@ Pi TUI 登录成功后自动刷新模型；从 `/model` 选择 `string-ai` 下�
 
 ## 未发布：Windows `string-pi` 专属入口
 
-当前源码新增轻量 SDK 入口，在创建会话前使用本窗口的固定 Key 获取目录并明确选模；已有的普通 `pi` 插件流程不变。此入口**尚未发布，也未完成全部联合验收**，已发布 `0.1.0-beta.3` 不含它。仅从本仓库构建后运行：
+当前源码另有轻量 SDK 入口，在创建会话前使用本窗口的固定 Key 获取目录并明确选模；已有的普通 `pi` 插件流程不变。此入口**尚未发布，也未完成全部联合验收**，已发布的 `0.1.0-beta.7` 不含它。仅从本仓库构建后运行：
 
 ```powershell
 npm.cmd run build
@@ -189,14 +189,14 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 卸载此固定版本（以 `pi list` 显示的来源为准）：
 
 ```sh
-pi remove npm:pi-provider-string-ai@0.1.0-beta.3
+pi remove npm:pi-provider-string-ai@0.1.0-beta.7
 ```
 
 固定版本不会自动升级；升级或回退时显式安装目标版本。跟随 `@beta` 渠道时，使用 `pi update npm:pi-provider-string-ai@beta`，然后 `/reload` 或重启。Pi 1.4.0 的裸 `pi update` 更新宿主，不是只更新插件。
 
 ## 开发验证和模拟演示
 
-本机开发、版本迭代和 npm 发布准备统一在 `E:/Code/pi-provider-string-ai` 进行；原 `pi-provider-string-ai-merge` 工作区已归档，不再作为日常入口。收归保留了未提交修改，并未发布新版本；当前源码不等于已公开的 beta.3 冻结包。分支、验证、发布及回退约定见源码文档 `docs/开发与发布管理.md`。
+本机开发、版本迭代和 npm 发布准备统一在 `E:/Code/pi-provider-string-ai` 进行；原 `pi-provider-string-ai-merge` 工作区已归档，不再作为日常入口。`0.1.0-beta.7` 是当前 npm `latest`，但版本名仍是 beta。分支、验证、发布及回退约定见源码文档 `docs/开发与发布管理.md`。
 
 项目开发依赖锁定 Pi 1.4.0。真实服务、官方宿主、打包安装、npm 分发分别验收，不互相替代。设置专用 `TMPDIR` 后：
 
@@ -228,4 +228,4 @@ npm run verify:package
 
 本包的发布配置固定为公共 npm Registry、`public` 可见性和 `beta` 标签。许可证暂保留 `UNLICENSED`，不宣称采用开源许可证。公开 tarball 包含 Provider 源码；GitHub 仓库私有不改变 npm 产物的公开性。
 
-`0.1.0-beta.3` 只用于受控测试，不作为真实服务和全部宿主边界已验收的声明。正式稳定版需完成真实模型、权限、费用、升级/回退验收及已知风险处理。开发脚本、测试和研究材料不包含在 npm tarball 中。
+`0.1.0-beta.7` 是当前默认可安装版本，但不作为全部真实服务和宿主边界已验收的声明。去掉 beta 后缀的稳定版需完成真实模型、权限、费用、升级/回退验收及已知风险处理。开发脚本、测试和研究材料不包含在 npm tarball 中。

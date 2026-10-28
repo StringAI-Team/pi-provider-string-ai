@@ -10,6 +10,7 @@
 - `/login string-ai` 与 `/string-ai-help` 只保留创建 Key、登录、选模和不要共享终端；删除协议、参考模板和红字成因说明。
 - 余额和价卡时间按 Asia/Shanghai 显示为 `yyyy-mm-dd hh:mm:ss`，不显示 UTC 的 `Z` 和小数秒。
 - 默认参考目录对 `deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 使用 Responses。2026-10-28 用授权 Key 实测三个模型均返回 `OK`；不套用 Pi 的 Chat Completions 模板。`account_dependent` 不生成价卡，档案 `cost: 0` 不是免费。
+- 发布 `0.1.0-beta.7`。更新 README 的当前版本、安装命令和已发布功能说明；`latest` 与 `beta` 都指向本版。
 - 发布 `0.1.0-beta.6`。`beta` 标签指向本版，`latest` 保持 `0.0.0-stage`。
 - `0.1.0-beta.4` 误包含未提交的 string-pi 源码，不能用当前 token 撤回；本版不包含这些文件。
 
