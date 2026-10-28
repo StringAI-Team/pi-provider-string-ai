@@ -9,6 +9,7 @@
 - 价卡标签改为“积分/百万token”和倍率，去掉“非官网统一公示价，非实扣”等解释句。
 - `/login string-ai` 与 `/string-ai-help` 只保留创建 Key、登录、选模和不要共享终端；删除协议、参考模板和红字成因说明。
 - 余额和价卡时间按 Asia/Shanghai 显示为 `yyyy-mm-dd hh:mm:ss`，不显示 UTC 的 `Z` 和小数秒。
+- `0.1.0-beta.4` 误包含未提交的 string-pi 源码，不能用当前 token 撤回；本版不包含这些文件。
 
 ## 未发布：Windows 命名 Key 与专属启动入口
 
