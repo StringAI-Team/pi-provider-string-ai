@@ -1,6 +1,7 @@
 import { AccountError, fetchBalance, fetchBilling, fetchPricing, type Balance, type Billing, type PriceCondition, type PriceReason, type Pricing } from './account-api.js';
 
-type Slot<T> = { value?: T; stale: boolean; error?: AccountError['code'] };
+type AccountIssue = AccountError['code'] | 'auth_resolution';
+type Slot<T> = { value?: T; stale: boolean; error?: AccountIssue };
 export interface AccountSnapshot { balance: Slot<Balance>; billing: Slot<Billing>; pricing: Slot<Pricing> }
 const conditionText: Record<PriceCondition, string> = { standard_tier: 'standard', short_context: '短上下文', default_reasoning: '默认reasoning' };
 const reasonText: Record<PriceReason, string> = {
@@ -10,7 +11,22 @@ const reasonText: Record<PriceReason, string> = {
   pricing_incomplete: '定价不完整', pricing_invalid: '定价无效',
 };
 const empty = (): AccountSnapshot => ({ balance: { stale: false }, billing: { stale: false }, pricing: { stale: false } });
-const errorText = (code?: AccountError['code']) => code === 'unsupported' ? '后端未支持' : code === 'auth' || code === 'permission' ? '认证/权限失败' : code ? '查询失败' : '未知';
+const accountErrorText: Record<AccountIssue, string> = {
+  auth_resolution: '认证解析失败',
+  auth: '认证失败（401）', permission: '权限不足（403）', unsupported: '接口未找到（404）',
+  rate_limit: '请求限流（429）', server: '服务暂时不可用', http: 'HTTP 查询失败',
+  network: '网络连接失败', timeout: '查询超时', cancelled: '查询已取消',
+  too_large: '响应过大', invalid_schema: '响应格式不兼容',
+};
+const errorText = (code?: AccountIssue) => code ? accountErrorText[code] : '待查询';
+const shanghaiTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+function displayTime(value: string): string {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? shanghaiTime.format(new Date(time)) : value;
+}
 
 /** 展示数据仅保留在当前身份的内存中，不持久化凭据，也不修改 Model.cost。 */
 export class AccountState {
@@ -38,10 +54,19 @@ export class AccountState {
     this.cancel(); this.key = key; this.endpoint = endpoint; this.data = empty(); this.emit();
   }
   cancel(): void { this.generation++; this.controller?.abort(); this.controller = undefined; }
-  clear(error?: AccountError['code']): void {
+  clear(error?: AccountIssue): void {
     this.cancel(); this.data = empty();
     if (error) for (const slot of Object.values(this.data)) slot.error = error;
     this.emit();
+  }
+  /** 本地解析恢复只清对应错误，不改变服务端结果或在途查询。 */
+  clearAuthResolution(): void {
+    let changed = false;
+    for (const name of ['balance', 'billing', 'pricing'] as const) {
+      if (this.data[name].error !== 'auth_resolution') continue;
+      this.data[name] = { stale: false }; changed = true;
+    }
+    if (changed) this.emit();
   }
   /** 目录权限撤销只影响价卡，不取消独立的钱包与倍率查询。 */
   revokePricing(): void {
@@ -81,19 +106,23 @@ export class AccountState {
     if (ticket === this.generation) this.controller = undefined;
   }
   statusLabel(): string {
+    if (this.data.balance.error === 'auth_resolution') return 'String：认证解析失败，请检查本地凭据或重新 /login string-ai';
+    if (!this.key) return 'String：未配置 API Key，请先 /login string-ai';
+    if (!this.endpoint) return 'String：未配置 API 地址，请检查 baseUrl 后 /reload';
+    if (Object.values(this.data).every((slot) => !slot.value && !slot.error)) return 'String：账户信息待查询，尚未验证接口';
     const { balance, billing } = this.data;
-    const wallet = balance.value ? `USD ${balance.value.balance}${balance.stale ? ' stale' : ''}` : errorText(balance.error);
+    const wallet = balance.value ? `账本余额 ${balance.value.balance} 积分${balance.stale ? ' stale' : ''}` : errorText(balance.error);
     const rate = billing.value ? `${billing.value.multiplier}×${billing.stale ? ' stale' : ''}` : errorText(billing.error);
     const times = [balance.value?.observedAt, billing.value?.observedAt].filter((v): v is string => !!v);
-    const time = times.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? '—';
-    const unsupported = balance.error === 'unsupported' || billing.error === 'unsupported' ? ' · 后端未支持' : '';
-    return `String 余额 ${wallet} · Key ${rate} · 更新 ${time}${unsupported}`;
+    const time = times.sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    const unsupported = balance.error === 'unsupported' || billing.error === 'unsupported' ? ' · 接口未找到（404）' : '';
+    return `String ${balance.value ? '' : '余额 '}${wallet} · Key ${rate} · 更新 ${time ? displayTime(time) : '—'}${unsupported}`;
   }
   priceLabel(id: string): string {
     const slot = this.data.pricing;
     if (!slot.value) return slot.error ? ` [String 价格${errorText(slot.error)}]` : '';
     const price = slot.value.data.find((item) => item.id === id);
-    const suffix = `${slot.stale ? ' stale' : ''}${slot.error === 'unsupported' ? ' 后端未支持' : ''}${slot.value.observedAt ? ` @${slot.value.observedAt}` : ''}`;
+    const suffix = `${slot.stale ? ' stale' : ''}${slot.error === 'unsupported' ? ' 接口未找到（404）' : ''}${slot.value.observedAt ? ` @${displayTime(slot.value.observedAt)}` : ''}`;
     if (!price?.available) {
       const reason = price?.reason ? reasonText[price.reason] : '原因未知';
       return ` [String 价格不可用：${reason}${suffix}]`;
@@ -102,6 +131,7 @@ export class AccountState {
     // 价卡已含倍率：仅标注同一次报价的倍率，不重算价格或 Model.cost。
     const rates = `Key ${slot.value.multiplier ?? '?'}× 模型 ${price.price_multiplier ?? '?'}×`;
     const conditions = slot.value.conditions?.length ? slot.value.conditions.map((condition) => conditionText[condition]).join(' / ') : '条件未知';
-    return ` [String 估算 ${rates} · USD/M in ${n(price.input)} out ${n(price.output)} cache R/W ${n(price.cache_read)}/${n(price.cache_write)} · 已含倍率，${conditions}，非账单${suffix}]`;
+    // v1 的 currency=USD 是历史账本契约；仅显示积分条件估算，不做美元换算。
+    return ` [String 积分/百万token in ${n(price.input)} out ${n(price.output)} cache R/W ${n(price.cache_read)}/${n(price.cache_write)} · ${rates} · ${conditions}${suffix}]`;
   }
 }

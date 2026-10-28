@@ -8,24 +8,22 @@ import { CatalogError } from '../src/catalog.js';
 
 type Command = Parameters<ExtensionAPI['registerCommand']>[1];
 type Status = StringAiStatus & { referenceModelCount?: number };
-test('H02 帮助说明分组绑定与手动刷新用途', async () => {
+test('H02 帮助指向刷新命令，不再解释分组绑定', async () => {
   await withExtension(async ({ command, notices }) => {
     await command('string-ai-help');
     const message = notices.at(-1)!.message;
-    assert.match(message, /分组由 Key 决定/);
-    assert.match(message, /不另选.*不额外传.*group/);
-    assert.match(message, /换分组.*重新发现.*故障诊断.*\/string-ai-refresh/);
-    assert.match(message, /不是每次登录的必需步骤/);
+    assert.match(message, /string-ai-refresh/);
+    assert.doesNotMatch(message, /分组由 Key 决定|不额外传/);
   });
 });
 
-test('H06 帮助明确只读引导，不承诺插件选模或保存', async () => {
+test('H06 帮助给出选模按键，不解释插件不会代选', async () => {
   await withExtension(async ({ command, notices }) => {
     await command('string-ai-help');
     const message = notices.at(-1)!.message;
-    assert.match(message, /插件不切换模型、不写默认设置/);
     assert.match(message, /Ctrl\+S.*保存默认/);
-    assert.doesNotMatch(message, /仅一个可用模型时选择|保存全局默认需单独确认/);
+    assert.match(message, /Enter 只切换当前会话/);
+    assert.doesNotMatch(message, /插件不切换模型|仅一个可用模型时选择/);
   });
 });
 
@@ -35,41 +33,34 @@ test('R03 刷新成功只指向原生选模保存，不承诺插件代办', asyn
     setStatus({ ...emptyStatus, configured: true, modelCount: 2, checkedAt: 1 });
     await command('string-ai-refresh');
     const message = notices.at(-1)!.message;
-    assert.match(message, /string-ai-model.*原生.*提示/);
     assert.match(message, /Ctrl\+S/);
-    assert.doesNotMatch(message, /选择并确认保存默认/);
+    assert.doesNotMatch(message, /原生选模提示|选择并确认保存默认/);
   });
 });
 
-test('H03 帮助明确终端暴露与服务端日志边界', async () => {
+test('H03 帮助只提醒不要共享终端', async () => {
   await withExtension(async ({ command, notices }) => {
     await command('string-ai-help');
     const message = notices.at(-1)!.message;
-    assert.match(message, /Pi 1\.4\.0.*并非真正遮罩/);
-    assert.match(message, /不要录屏.*共享终端/);
-    assert.match(message, /store:false.*不等于.*不留日志/);
-    assert.doesNotMatch(message, /安全掩码|安全遮罩/);
+    assert.match(message, /不要录屏或共享终端/);
+    assert.doesNotMatch(message, /并非真正遮罩|store:false|安全遮罩/);
   });
 });
 
-test('H04 帮助区分原生登出与环境凭据', async () => {
+test('H04 帮助区分登出与环境变量', async () => {
   await withExtension(async ({ command, notices }) => {
     await command('string-ai-help');
-    assert.match(notices.at(-1)!.message, /\/logout.*已保存凭据.*不会.*STRING_AI_API_KEY.*环境变量/);
-    assert.match(notices.at(-1)!.message, /移除.*环境变量.*重启/);
+    assert.match(notices.at(-1)!.message, /\/logout.*清除.*Key/);
+    assert.match(notices.at(-1)!.message, /STRING_AI_API_KEY.*删除后重启/);
   });
 });
 
-test('H05 帮助解释零配置与旧空档案迁移', async () => {
+test('H05 帮助不在页面解释配置迁移', async () => {
   await withExtension(async ({ command, notices, files }) => {
     const before = files();
     await command('string-ai-help');
     const message = notices.at(-1)!.message;
-    assert.match(message, /默认无需 string-ai\.json/);
-    assert.match(message, /旧 models:\[\].*禁用/);
-    assert.match(message, /删除仅用于旧模板的 models 字段.*useBuiltinOpenAIModels/);
-    assert.match(message, /不会代改.*文件/);
-    assert.match(message, /未知模型.*不注册/);
+    assert.doesNotMatch(message, /string-ai\.json|useBuiltinModels|未知模型/);
     assert.deepEqual(files(), before);
   }, { version: 1, models: [] });
 });
@@ -271,24 +262,25 @@ test('H01 帮助给出普通Key原生登录的最短流程', async () => {
     const message = notices.at(-1)!.message;
     assert.match(message, /https:\/\/www\.string\.ink/);
     assert.match(message, /普通 API Key/);
-    assert.match(message, /Responses.*第三方客户端/);
-    assert.match(message, /\/login string-ai → 等待目录刷新和选模引导/);
-    assert.match(message, /登录.*自动刷新/);
-    assert.match(message, /仅在 Pi 原生 \/login string-ai/);
+    assert.match(message, /\/login string-ai/);
+    assert.match(message, /Ctrl\+S/);
+    assert.match(message, /string-ai-status/);
+    assert.match(message, /不要录屏或共享终端/);
+    assert.doesNotMatch(message, /Responses|第三方客户端|no default model|参考模板/);
     assert.doesNotMatch(message, /不应回显的命令参数/);
     assert.deepEqual(files(), before);
   });
 });
 
 
-test('H07 帮助准确区分当前多协议目录与历史启动警告', async () => {
+test('H07 帮助只保留操作入口，不重复解释协议和历史警告', async () => {
   await withExtension(async ({ command, notices }) => {
     await command('string-ai-help');
     const message = notices.at(-1)!.message;
-    assert.match(message, /OpenAI.*Claude.*Grok/);
-    assert.match(message, /useBuiltinModels/);
-    assert.match(message, /No models available.*启动.*历史/);
     assert.match(message, /string-ai-status/);
+    assert.match(message, /string-ai-refresh/);
+    assert.match(message, /STRING_AI_API_KEY/);
+    assert.doesNotMatch(message, /OpenAI|useBuiltinModels|No models available|参考模板/);
   });
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "pi-provider-string-ai",
-  "version": "0.1.0-beta.2",
+  "version": "0.1.0-beta.6",
   "private": false,
   "repository": {
     "type": "git",
@@ -23,7 +23,15 @@
     "provider"
   ],
   "files": [
-    "src",
+    "src/account-api.ts",
+    "src/account-state.ts",
+    "src/account-ui.ts",
+    "src/catalog.ts",
+    "src/config.ts",
+    "src/deepseek-responses.ts",
+    "src/index.ts",
+    "src/model-selection.ts",
+    "src/provider.ts",
     "README.md",
     "CHANGELOG.md"
   ],

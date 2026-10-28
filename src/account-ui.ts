@@ -24,7 +24,8 @@ export function registerAccountUI(pi: ExtensionAPI, provider: StringAiProvider, 
   const setStatus = (text?: string) => {
     try { if (tui(context)) context?.ui.setStatus?.('string-ai-account', text); } catch { /* UI 已关闭或被替换时不影响业务。 */ }
   };
-  const display = () => setStatus(provider.account.statusLabel() + pricingHint);
+  const accountLabel = () => (process.env.PI_OFFLINE !== undefined ? '离线模式，未联网。' : '') + provider.account.statusLabel() + pricingHint;
+  const display = () => setStatus(accountLabel());
   // 账户展示不重建宿主快照；Pi 的部分刷新会丢失其他 Provider 的可用性过滤。
   // 动态模型名称由原生 /model 打开时的全量刷新读取，不取消后台目录。
   const accountChanged = () => {
@@ -38,7 +39,7 @@ export function registerAccountUI(pi: ExtensionAPI, provider: StringAiProvider, 
         pricingHint = ' · 价卡状态已更新，请重新打开 /model';
         // Pi 原生选择器只读取打开时的快照，不能承诺已打开面板自动更新。
         // 保留状态栏提示，即使通知被面板遮挡也仍有可靠的重新打开入口。
-        try { if (tui(context)) context?.ui.notify('String AI：价卡状态已更新。已打开的原生选模面板不会自动更新，请关闭后重新打开 /model 查看。', 'info'); } catch { /* UI 异常不影响账户查询。 */ }
+        try { if (tui(context)) context?.ui.notify('String AI：价卡已更新。请重新打开 /model 查看。', 'info'); } catch { /* UI 异常不影响账户查询。 */ }
       }
     }
     display();
@@ -53,7 +54,11 @@ export function registerAccountUI(pi: ExtensionAPI, provider: StringAiProvider, 
     const work = async () => {
       let authenticated = false;
       try {
-        if (!ctx.modelRegistry.getProviderAuthStatus('string-ai').configured) { provider.account.identify(undefined, undefined); display(); return; }
+        if (!ctx.modelRegistry.getProviderAuthStatus('string-ai').configured) {
+          provider.account.identify(undefined, undefined);
+          provider.account.clearAuthResolution();
+          display(); return;
+        }
         // 离线时仍由原生认证在本地解析，及时使已切换身份的数据失效。
         const acceptsAuth = provider.account.authGuard();
         const auth = await ctx.modelRegistry.getProviderAuth('string-ai');
@@ -62,6 +67,8 @@ export function registerAccountUI(pi: ExtensionAPI, provider: StringAiProvider, 
         const endpoint = base ? normalizeBaseUrl(base, true) : undefined;
         provider.setAccountEndpoint(endpoint);
         provider.account.identify(auth?.auth.apiKey, endpoint);
+        // 同一身份解析成功也须清除本地解析错误；不能清除服务端401/403。
+        provider.account.clearAuthResolution();
         if (!auth?.auth.apiKey || !endpoint || process.env.PI_OFFLINE !== undefined) { provider.account.cancel(); display(); return; }
         authenticated = true;
         await provider.account.refresh(provider.getModels().map((model) => model.id), options.fetch);
@@ -69,7 +76,7 @@ export function registerAccountUI(pi: ExtensionAPI, provider: StringAiProvider, 
         display();
       } catch {
         // 未确认身份时不得保留旧账户展示，也不回显任意异常文本。
-        if (ticket === generation && !authenticated) { provider.account.clear('auth'); display(); }
+        if (ticket === generation && !authenticated) { provider.account.clear('auth_resolution'); display(); }
       }
     };
     const pending = work(); busy = pending;
@@ -101,9 +108,7 @@ export function registerAccountUI(pi: ExtensionAPI, provider: StringAiProvider, 
     description: '查询 String AI 账户余额、当前 Key 有效倍率与估算价卡',
     handler: async (_args, ctx) => {
       await refresh(ctx, true);
-      const hint = process.env.PI_OFFLINE !== undefined ? '离线模式，未联网。'
-        : !ctx.modelRegistry.getProviderAuthStatus('string-ai').configured ? '请先 /login string-ai。' : '';
-      ctx.ui.notify(hint + provider.account.statusLabel() + pricingHint, 'info');
+      ctx.ui.notify(accountLabel(), 'info');
     },
   });
   return { refresh };

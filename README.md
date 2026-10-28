@@ -2,17 +2,17 @@
 
 为**官方 Pi** 增加 `string-ai` 提供商：复用原生 API Key 登录、模型选择、原生多协议流式适配器和文件/终端工具，不新增网关或定制 Agent。
 
-**测试版 `0.1.0-beta.2`，使用 npm `beta` 渠道，不是稳定版。** 真实 String AI 模型调用尚未完成验收，官方 Pi 1.4.0 的 SEC-01 限制仍存在（见下方安全边界）。仅建议在独立测试目录使用限额、可撤销的普通 API Key 试用；不把回环模拟结果或 npm 可安装当成生产可用性保证。
+**测试版 `0.1.0-beta.3`，使用 npm `beta` 渠道，不是稳定版。** 真实 String AI 模型调用尚未完成验收，官方 Pi 1.4.0 的 SEC-01 限制仍存在（见下方安全边界）。仅建议在独立测试目录使用限额、可撤销的普通 API Key 试用；不把回环模拟结果或 npm 可安装当成生产可用性保证。
 
-## 源码新增功能（未发布）
+## 0.1.0-beta.3 新增功能
 
-当前源码包含多协议模型发现修复，以及 CLI 余额和 String 模型价格展示。**尚未发布 npm，包版本保持 `0.1.0-beta.2`；下面的 npm 安装命令仍取得旧版，不包含这些源码改动。** 试用源码请引用本地目录，不要与 npm 来源重复加载。余额与价卡还需要服务端部署配套接口；合并代码不等于已上线。插件不会代改用户安装、认证或默认模型。
+本版包含多协议模型发现修复，以及 CLI 余额和 String 模型价格展示。下面的固定版本与 `@beta` 安装方式适用于已发布版本；本地源码包含尚未发布的修改，不等同于公开 beta.3。**2026-10-28 已用普通 API Key 验证正式服 `https://www.string.ink` 的 `/v1/sub2api/balance` 与 `/v1/sub2api/pricing` 返回 200。** 插件不会代改用户认证或默认模型。
 
 ## 本机真实试用
 
 ### 1. 官网创建 Key
 
-在 `https://www.string.ink/` 创建普通 API Key，选择支持 **目标模型协议（Responses、Messages 或 Chat Completions）、第三方客户端和目标模型** 的分组。分组已绑定 Key，插件不再要求选分组，也不发送额外 `group` 参数。不要使用 WebChat 内部 Key 或浏览器登录态。
+在 `https://www.string.ink/` 创建普通 API Key。不要使用 WebChat 内部 Key 或浏览器登录态。
 
 ### 2. 在官方 Pi 安装插件
 
@@ -20,13 +20,13 @@
 
 ```sh
 pi --version
-pi install npm:pi-provider-string-ai@0.1.0-beta.2
+pi install npm:pi-provider-string-ai@0.1.0-beta.3
 pi list
 ```
 
 若要跟随测试渠道，可安装 `npm:pi-provider-string-ai@beta`。已使用本地目录版本的用户，应先用 `pi remove <原本地插件路径>` 移除原来源，避免重复注册同名 Provider。
 
-当前 `0.1.0-beta.2` 在 Windows / Node `22.23.2`、官方 Pi `1.4.0` 上验证普通插件加载、模拟工具闭环及实际包产物；历史版本还验证过 Node `24.21.0`，本版未重复该环境验收；引擎最低声明为 Node.js `>=22.19.0`，不代表所有满足声明的版本均已实测。开发者仍可使用 `pi install <本地源码目录>` 直接引用源码，不使用项目内 `.runtime` 副本；普通用户使用上方 npm 安装方式。尚未验证的 Pi 版本不属于支持承诺；`peerDependencies: "*"` 遵循 Pi 包规范，不是全版本兼容声明。
+当前 `0.1.0-beta.3` 在 Windows / Node `22.23.2`、官方 Pi `1.4.0` 上验证普通插件加载、模拟工具闭环及实际包产物；历史版本还验证过 Node `24.21.0`，本版未重复该环境验收；引擎最低声明为 Node.js `>=22.19.0`，不代表所有满足声明的版本均已实测。开发者仍可使用 `pi install <本地源码目录>` 直接引用源码，不使用项目内 `.runtime` 副本；普通用户使用上方 npm 安装方式。尚未验证的 Pi 版本不属于支持承诺；`peerDependencies: "*"` 遵循 Pi 包规范，不是全版本兼容声明。
 
 在专用测试项目目录启动 `pi`。已有窗口使用 `/reload` 或重启。
 
@@ -45,23 +45,50 @@ Pi TUI 登录成功后自动刷新模型；从 `/model` 选择 `string-ai` 下�
 
 辅助命令：
 
-- `/string-ai-help`：查看流程、分组和安全提示，不联网。
-- `/string-ai-model`：查看可用数量和原生选模/保存默认的操作提示，不联网、不改设置。
+- `/string-ai-help`：查看登录和选模步骤，不联网。
+- `/string-ai-model`：查看可用数量和 `/model` 操作，不联网、不改设置。
 - `/string-ai-status`：查看认证、模型、缺档案、参考模板和过期状态，不联网。
 - `/string-ai-refresh`：手动刷新模型目录、余额和价格；不发送推理请求。
 - `/string-ai-balance`：查询当前 Key 所属账户的钱包余额；不要求先成功取得模型目录。
 
 ## CLI 余额与 String 价格
 
+**当前未发布实现已接入正式服钱包和价卡。** 钱包读 `/v1/sub2api/balance`，价卡读 `/v1/sub2api/pricing`，倍率读 `/v1/sub2api/billing`。状态栏显示“账本余额 <原值> 积分”，模型名显示“积分/百万token”及 Key、模型倍率。服务端字段仍是历史 `USD`，界面不把它显示成美元。价格已含倍率，不再相乘，也不是逐次实扣。
+
+**本地未发布修复：**无可用 Key 时显示“未配置 API Key，请先 /login string-ai”且不查询；有 Key 但未查询时显示“账户信息待查询，尚未验证接口”；离线与本地凭据解析错误分别提示。收到 404 时只显示“接口未找到（404）”，需检查端点、反向代理路由及服务端版本，不能直接断言后端不支持。401、403、限流、网络错误与超时各自区分。这些提示修复尚未进入 npm `0.1.0-beta.3`。尚未手动输入 Key 不代表没有凭据：Pi 可能已保存 Key，或存在 `STRING_AI_API_KEY`。
+
 只使用现有 `/login string-ai` 的普通 API Key，不增加网站账号登录、OAuth、桌面应用或浏览器步骤。终端状态栏展示账户钱包余额、当前 Key 的有效倍率及更新时间；启动与任务完成后自动查询，运行期间低频刷新。网络失败不阻断模型调用：同一身份的旧数据注明过期，缺失数据不是零；换 Key 或端点不沿用旧账户信息。非交互模式不启动后台轮询，离线模式不发送这些查询。
 
-原生 `/model` 高亮模型后的名称说明显示 String 返回的 Key 有效倍率、模型倍率，以及输入、输出和缓存价格，单位为 USD/百万 tokens。四项价格已经包含后端适用的倍率，展示时不再相乘；模型 ID、协议、上下文能力和用户默认设置不变。只展示后端明确声明的标准服务等级、短上下文和默认推理条件；缺失条件标为未知。价卡是报价估算，不是最终扣费或锁价承诺。未覆盖的路由、计费模式或缺失价格显示固定的不可用原因，不使用 Pi 参考价格乘倍率冒充 String 价卡。
+原生 `/model` 高亮模型后显示 Key 倍率、模型倍率，以及输入、输出和缓存价格，单位为积分/百万 token。价格已含后端倍率，不再相乘；模型 ID、协议和默认设置不变。缺价或不可报价时显示固定原因，不用 Pi 参考价代替。
 
-Pi 1.4.0 已打开的原生选模面板不会订阅价卡更新。价卡迟到或内容变化时，插件提示关闭后重新打开 `/model`；后台账户查询不再重建宿主模型快照，避免破坏其他 Provider 的可用性过滤或取消正在进行的目录请求。
+已打开的 `/model` 面板不会自动刷新价卡。价卡变化时提示重新打开 `/model`。
 
-这些信息来自当前端点的 `/v1/sub2api/balance`、`/v1/sub2api/billing` 和 `/v1/sub2api/pricing`。账户钱包与 Key 额度、订阅剩余额度不是同一指标：不能拿 Key quota 代替钱包。旧服务器不支持配套接口时显示不可用，不影响原有登录和模型调用。无分组 Key 的倍率/价卡查询被拒，不会清除允许查询的钱包；401 或身份切换会清除旧账户数据。服务端须明确允许普通 Key 持有者查看所属账户钱包余额；不要分享 Key。
+2026-10-28 用已保存的普通 API Key 只读探测正式服：`/v1/sub2api/balance` 返回 `sub2api.key_balance`，样例余额 `81.26692085`；`/v1/sub2api/pricing` 对 `gpt-6-astra`、`codex-auto-review` 返回可用 token 价，对 `gpt-image-2.5-flare` 返回 `pricing_incomplete`。未发送推理请求。该结果属于这一次探测，不是持续可用保证。本次不改 Pi 原生 `Model.cost`。
 
-本次不改 Pi 原生 `Model.cost` 与会话费用累计：原生费用仍为参考/手工估算，String 价卡单独标注。也不新增逐请求结算、余额差额推算扣费或自动创建 Key。
+### 服务端怎样接上
+
+不需要新建 Pi 专用服务器。配套代码属于 String 现有 `sub2api` 后端，复用账户、数据库与计价逻辑；npm 包只负责分发客户端，不能替代线上服务升级。服务维护者需先完成后端评审/CI，再在已有测试环境更新并验收，获准后推广生产。若实际反代已完整转发 `/v1/*` 到该服务，通常无需新域名或端口，但必须核对生效配置而非只看仓库模板。
+
+使用默认服务的用户仍只需 `/login string-ai`，无需第二套登录或数据库配置。后端更新后运行 `/string-ai-refresh`、`/string-ai-balance`，重新打开 `/model` 查看价卡。验收须以合法普通测试 Key 分别获得余额、倍率、价格的预期 JSON 为准，不能把健康检查或未认证 401 当作接口已上线。后端未更新时，重新安装同一个 npm 版本不会补齐服务器接口。
+
+## 未发布：Windows `string-pi` 专属入口
+
+当前源码新增轻量 SDK 入口，在创建会话前使用本窗口的固定 Key 获取目录并明确选模；已有的普通 `pi` 插件流程不变。此入口**尚未发布，也未完成全部联合验收**，已发布 `0.1.0-beta.3` 不含它。仅从本仓库构建后运行：
+
+```powershell
+npm.cmd run build
+node .\dist\string-pi.js --help
+node .\dist\string-pi.js
+node .\dist\string-pi.js --manage
+```
+
+- Windows DPAPI CurrentUser 保护秘密，本地 UUID 元数据与秘密分离；首次输入遮罩，不接受命令行 Key，不读取原生 `auth.json` 或环境 Key。此边界不防同一用户权限下的恶意进程。
+- `/select-key` 只打开身份固定的新窗口，不更换旧窗口的 Key、不迁移旧历史；ready 握手后父窗口才以 revision 比较更新下次启动选择。取消、超时和冲突不覆盖已有选择。
+- 选模顺序：`--model` → 每 Key 专属默认 → 当前授权目录内的 Pi 全局默认 → 用户明确选择。当前源码将原生 Ctrl+S 显式默认保存接回文件后端，Enter 只切当前会话；专属默认优先，需通过 `--manage` 清除后才继承全局默认。不承诺跨窗口全局默认 CAS。
+- 首版拒绝同窗新建/fork/恢复/导入，改用不携带历史的新窗口；其他 Provider、用户/项目扩展、skills 和 `models.json` 叠加关闭，通用用途继续用原生 `pi`。
+- 官网 Key 身份/完整能力接口未接入，本地别名不冒充官网名称，未知模型能力不猜测；离线不使用旧目录冒充本次授权。固定错误提示保留认证、权限、路由、限流、超时、空目录和能力未知等分类；版本冲突与提交不确定状态分开，不把未知写入结果说成未修改。
+
+真实完整 TUI、存储独立复审、最终全量与包验证仍在收尾；方法替身、回环测试或历史包通过均不替代这些门槛。源码说明见本地路径 `docs/String启动器使用与边界.md`（不随 npm 分发）。本轮不发布 npm、不更改用户现有安装、不部署后端。
 
 ## 首次选模优化（0.1.0-beta.2）
 
@@ -81,7 +108,7 @@ Pi 1.4.0 已打开的原生选模面板不会订阅价卡更新。价卡迟到�
 可选模型来自**当前 Key 的服务目录**，不是 Pi 内置模型全集。模型 ID 必须精确匹配，不按前缀、`owned_by` 或显示名猜测能力。
 
 1. 显式配置的 String AI 模型档案优先。
-2. 当前分支在默认官方端点、未显式提供 `models` 或旧模板开关时，精确匹配 Pi 内置 OpenAI、Anthropic（Claude）、xAI（Grok）的**兼容参考模板**。跨来源同 ID 有歧义时不自动注册。名称有“Pi参考”标记，状态有参考模型数量；这不是支持任意系列或任意别名的保证。
+2. 当前分支在默认官方端点、未显式提供 `models` 或旧模板开关时，精确匹配 Pi 内置 OpenAI、Anthropic（Claude）、xAI（Grok）的**兼容参考模板**。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 使用 String 实测的 Responses 档案，不套用 Pi 的 Chat Completions 模板。跨来源同 ID 有歧义时不自动注册。名称有“Pi参考”标记，状态有参考模型数量；这不是支持任意系列或任意别名的保证。
 3. 未匹配模型保持不可选；不会给未知模型虚构上下文、输出上限或免费价格。
 
 **参考模板不是 String 实测能力；Pi 显示的费用是上游参考估算，不是当前 Key 分组的结算账单。** 实际费用、限额、路由与可用能力以官网和该 Key 的真实调用为准。参考模板保留原生推理档位和费用阶梯，但不复制上游请求头、地址、采样参数或专有兼容开关。
@@ -105,7 +132,7 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 }
 ```
 
-不要用此例覆盖自己的其他设置。新开关 `useBuiltinModels` 启用上述三个模型系列；旧 `useBuiltinOpenAIModels` 仍保留 OpenAI-only 语义，不静默扩大已有明确配置。显式 `useBuiltinModels: false` 且未单独启用旧开关时关闭参考模板。保留 `models` 而不启用参考模板时，只使用显式档案。
+不要用此例覆盖自己的其他设置。新开关 `useBuiltinModels` 启用上述模型系列和三个 DeepSeek Responses 档案；旧 `useBuiltinOpenAIModels` 仍保留 OpenAI-only 语义，不静默扩大已有明确配置。显式 `useBuiltinModels: false` 且未单独启用旧开关时关闭参考模板。保留 `models` 而不启用参考模板时，只使用显式档案。
 
 已确认的备用地址是 `https://ai.qpcmqam.cn/v1`，仅手动切换，不自动跨域重发。使用时在 `string-ai.json` 同时设置 `baseUrl` 为该地址和 `useBuiltinModels: true`；不填写 Key，修改后 `/reload`、`/string-ai-refresh`。默认主地址保持不变。
 
@@ -152,7 +179,7 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 
 - 支持 Responses、Anthropic Messages、Chat Completions 的原生 HTTP/SSE 适配器；宿主默认 `auto` 选择 SSE，显式 WebSocket 拒绝。每个模型按档案选定单一协议，不因失败跨协议、模型或 Key 重发。
 - 经插件自身的请求路径固定初始模型 ID、协议、provider、端点和类型；原 `onPayload` 恰好调用一次并 await，回调完成后及实际发送前拒绝身份变动。最终 `model`、`stream:true` 按初始快照校验；Responses 额外要求 `store:false`，Messages 不混入该字段。Messages 拒绝调用方传入的外部 `options.client`，防止替换受控 fetch。`store:false` **不等于服务无日志或 Pi 不保存会话**。
-- 参考模板仅白名单保留必要请求语义：Claude adaptive thinking/禁温度标记、Grok 禁长缓存标记及加密推理字段；不继承官方端点、认证、fallback 或会话扩展，也不把 `string-ai` 伪装为上游 Provider。
+- 参考模板仅白名单保留必要请求语义：Claude adaptive thinking/禁温度标记、Grok 禁长缓存标记及加密推理字段。三个 DeepSeek ID 固定走 `/v1/responses`，不继承 Pi Chat Completions 的 `thinkingFormat` 或 `max_tokens`。价卡返回 `account_dependent` 时没有可展示单价；档案中的 `cost: 0` 只为满足模型类型，不是免费或结算价。
 - Provider 禁用内部重试，但 Pi agent 层、其他扩展和手工重试是另一层；限额测试可在自己的设置中禁用 agent 重试，不能声称全局零重复计费。
 - 模型目录只在内存中保存，不从磁盘恢复；换 Key/端点隔离目录，401/403 清除可用性。重启离线没有模型可选。
 - **原版 Pi 1.4.0 的 SEC-01 限制仍存在**：同名 `models.json` 覆盖可能导致宿主全局 adapter 绕过插件检查。不要为 `string-ai` 再叠加模型、端点或协议覆盖；高级配置使用插件自身配置。插件不是其他扩展或用户代码的安全沙箱，服务端仍须校验 Key/分组/模型/额度。
@@ -162,12 +189,14 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 卸载此固定版本（以 `pi list` 显示的来源为准）：
 
 ```sh
-pi remove npm:pi-provider-string-ai@0.1.0-beta.2
+pi remove npm:pi-provider-string-ai@0.1.0-beta.3
 ```
 
 固定版本不会自动升级；升级或回退时显式安装目标版本。跟随 `@beta` 渠道时，使用 `pi update npm:pi-provider-string-ai@beta`，然后 `/reload` 或重启。Pi 1.4.0 的裸 `pi update` 更新宿主，不是只更新插件。
 
 ## 开发验证和模拟演示
+
+本机开发、版本迭代和 npm 发布准备统一在 `E:/Code/pi-provider-string-ai` 进行；原 `pi-provider-string-ai-merge` 工作区已归档，不再作为日常入口。收归保留了未提交修改，并未发布新版本；当前源码不等于已公开的 beta.3 冻结包。分支、验证、发布及回退约定见源码文档 `docs/开发与发布管理.md`。
 
 项目开发依赖锁定 Pi 1.4.0。真实服务、官方宿主、打包安装、npm 分发分别验收，不互相替代。设置专用 `TMPDIR` 后：
 
@@ -188,6 +217,8 @@ npm run verify:package
 以下是本地源码路径，不是 npm 包内链接；上面的接入步骤在包内 README 中已完整提供。
 
 - `docs/官方Pi使用指南.md`
+- `docs/开发与发布管理.md`
+- `docs/CLI账户状态与后端接入方案.md`
 - `docs/用户接入改进记录.md`
 - `docs/真实联调与发布待确认清单.md`
 - `docs/本地体验指南.md`
@@ -197,4 +228,4 @@ npm run verify:package
 
 本包的发布配置固定为公共 npm Registry、`public` 可见性和 `beta` 标签。许可证暂保留 `UNLICENSED`，不宣称采用开源许可证。公开 tarball 包含 Provider 源码；GitHub 仓库私有不改变 npm 产物的公开性。
 
-`0.1.0-beta.2` 只用于受控测试，不作为真实服务和全部宿主边界已验收的声明。正式稳定版需完成真实模型、权限、费用、升级/回退验收及已知风险处理。开发脚本、测试和研究材料不包含在 npm tarball 中。
+`0.1.0-beta.3` 只用于受控测试，不作为真实服务和全部宿主边界已验收的声明。正式稳定版需完成真实模型、权限、费用、升级/回退验收及已知风险处理。开发脚本、测试和研究材料不包含在 npm tarball 中。

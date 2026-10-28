@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import type { Api, Model } from '@earendil-works/pi-ai';
 import type { StringAiProvider } from './provider.js';
 
-const nativeSelection = '输入 /model，搜索 string-ai 并高亮目标模型：Ctrl+S 保存原生默认，Enter 仅切换当前会话，Esc 取消。插件不会替你切换模型或写默认设置。';
+const nativeSelection = '输入 /model，高亮目标模型：Ctrl+S 保存默认，Enter 只切换当前会话，Esc 取消。';
 
 function hasSelectedModel(model: Model<Api> | undefined): boolean {
   return !!model && !(model.provider === 'unknown' && model.id === 'unknown' && model.api === 'unknown');
@@ -18,7 +18,7 @@ function availableCount(ctx: ExtensionContext, provider: StringAiProvider): numb
 /** 只提供原生入口说明；Pi 1.4.0 不提供条件式切模/默认写入的原子接口。 */
 function showGuidance(ctx: ExtensionContext, provider: StringAiProvider): void {
   if (!ctx.hasUI || ctx.mode !== 'tui') {
-    ctx.ui.notify('String AI：请在交互界面使用 /model；命令行可使用 --provider string-ai --model <精确模型ID>。插件不修改默认设置。', 'info');
+    ctx.ui.notify('String AI：交互界面用 /model；命令行用 --provider string-ai --model <精确模型ID>。', 'info');
     return;
   }
   const status = provider.getStatus();
@@ -38,7 +38,7 @@ function showGuidance(ctx: ExtensionContext, provider: StringAiProvider): void {
     status.modelCount > 0 ? 'info' : 'warning');
     return;
   }
-  ctx.ui.notify(`String AI：当前可用模型 ${count} 个。${nativeSelection}价格为参考估算；此提示不发送推理请求。`, 'info');
+  ctx.ui.notify(`String AI：当前可用模型 ${count} 个。${nativeSelection}`, 'info');
 }
 
 /** 等宿主快照就绪后提示一次；只读、有界等待，不消费未就绪的提示机会。 */

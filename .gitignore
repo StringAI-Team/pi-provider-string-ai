@@ -1,6 +1,8 @@
 .venv/
 node_modules/
+dist/
 .runtime/
+scratch/
 .env
 .env.*
 !.env.example

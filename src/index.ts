@@ -1,6 +1,6 @@
 import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { CatalogError } from './catalog.js';
-import { loadConfig } from './config.js';
+import { loadConfig, type StringAiConfig } from './config.js';
 import { createStringAiProvider } from './provider.js';
 import { registerModelSelection } from './model-selection.js';
 import { registerAccountUI } from './account-ui.js';
@@ -39,8 +39,17 @@ function refreshErrorDescription(error: unknown): string {
 
 /** 认证与模型刷新交给宿主，加载插件时不自行联网。 */
 export default function stringAiExtension(pi: ExtensionAPI): void {
-  const config = loadConfig(getAgentDir());
+  // EventBus.emit is synchronous; the trusted launcher listener must assign before returning.
+  // Ordinary Pi has no listener and retains the existing on-disk configuration path.
+  const request: { config?: StringAiConfig } = {};
+  pi.events?.emit('string-ai:launcher-config', request);
+  const config = request.config ?? loadConfig(getAgentDir());
   const provider = createStringAiProvider(config);
+  if (request.config && provider.auth.apiKey) {
+    provider.auth.apiKey.login = async () => {
+      throw new Error('当前 String 窗口身份已固定；请用 /select-key 打开新窗口。');
+    };
+  }
   pi.registerProvider(provider);
   registerModelSelection(pi, provider);
   const accountUI = registerAccountUI(pi, provider);
@@ -48,16 +57,11 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
     description: '查看 String AI 接入帮助，不发送网络请求',
     handler: async (_args, ctx) => {
       ctx.ui.notify([
-        'String AI：在官网 https://www.string.ink 创建普通 API Key，选择支持目标模型协议（Responses、Messages 或 Chat Completions）及第三方客户端的分组。',
-        '最短流程：官网创建 Key → /login string-ai → 等待目录刷新和选模引导。TUI 登录后会自动刷新该 Provider。也可用 /string-ai-model；原生 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。',
-        '已有正常模型保留；无论候选数量多少，均由你在原生 /model 中选择。插件不切换模型、不写默认设置，也不发送推理请求。',
-        'Pi 1.4.0 首次登录可能先显示 no default model 红字，这是宿主未配置内置默认的提示，不等于 Key 无效，也不证明服务端已验证。真实目录/鉴权错误请看 /string-ai-status。',
-        'Key 仅在 Pi 原生 /login string-ai 中输入，不要贴到聊天或命令参数。',
-        '默认无需 string-ai.json：精确匹配 OpenAI、Claude、Grok 的 Pi参考模板。旧 models:[] 会保持禁用内置参考模板；可删除仅用于旧模板的 models 字段，或显式开启 useBuiltinModels，然后 /reload。旧 useBuiltinOpenAIModels 仍仅启用 OpenAI。插件不会代改用户文件；未知模型仍不注册，需补充含 api 的有来源档案。',
-        'No models available 可能是启动时追加的历史警告，不会因选模自动删除。以 /string-ai-status 当前可用数量和最近目录错误为准；它与 no default model 不是同一提示。',
-        '/logout 移除 Pi 已保存凭据，但不会清除 STRING_AI_API_KEY 环境变量；若仍生效，请从启动环境移除该环境变量并重启 Pi。',
-        'Pi 1.4.0 的 secret prompt 并非真正遮罩；输入时不要录屏或共享终端。Responses 的 store:false 不等于服务端不留日志。',
-        '分组由 Key 决定；插件不另选分组，也不额外传 group。换分组、重新发现或故障诊断时使用 /string-ai-refresh，不是每次登录的必需步骤。',
+        'String AI：在 https://www.string.ink 创建普通 API Key。',
+        '/login string-ai 输入 Key。登录后自动刷新目录；选模型用 /model，高亮后 Ctrl+S 保存默认，Enter 只切换当前会话。',
+        '没有可用模型时用 /string-ai-status 查看原因，再用 /string-ai-refresh 重试。',
+        'Key 只在 /login string-ai 中输入。输入时不要录屏或共享终端。',
+        '/logout 只清除 Pi 已保存的 Key；若设置了 STRING_AI_API_KEY，需从启动环境删除后重启。',
       ].join('\n'), 'info');
     },
   });
@@ -91,7 +95,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
             : 'String AI：当前没有可用模型，请检查 Key 分组的模型范围。', 'warning');
           return;
         }
-        ctx.ui.notify(`String AI：刷新完成，可用模型 ${status.modelCount}；缺少能力档案 ${status.unknownCount}。使用 /string-ai-model 查看原生选模提示；在 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。`, 'info');
+        ctx.ui.notify(`String AI：刷新完成，可用模型 ${status.modelCount}；缺少能力档案 ${status.unknownCount}。用 /model 选择，Ctrl+S 保存默认。`, 'info');
       } catch (error) {
         ctx.ui.notify(`String AI：${refreshErrorDescription(error)}`, 'error');
       }

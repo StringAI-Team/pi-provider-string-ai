@@ -7,7 +7,7 @@ export interface AccountRequest {
   timeoutMs: number;
   fetch?: typeof globalThis.fetch;
 }
-export interface Balance { balance: number; observedAt: string }
+export interface Balance { balance: number; observedAt: string; currency: 'USD' }
 export class AccountError extends Error {
   constructor(public readonly code: 'auth' | 'permission' | 'unsupported' | 'rate_limit' | 'server' | 'http' | 'network' | 'timeout' | 'cancelled' | 'too_large' | 'invalid_schema') {
     super(`String AI account: ${code}`);
@@ -34,7 +34,7 @@ function finite(value: unknown, nonnegative = false): number {
 export async function fetchBalance(options: AccountRequest): Promise<Balance> {
   const value = object(await request(options, '/sub2api/balance'));
   if (value.object !== 'sub2api.key_balance' || value.schema_version !== 1 || value.currency !== 'USD') return invalid();
-  return { balance: finite(value.balance), observedAt: timestamp(value.observed_at) };
+  return { balance: finite(value.balance), observedAt: timestamp(value.observed_at), currency: 'USD' };
 }
 
 export interface Billing { multiplier: number; observedAt: string }
