@@ -152,7 +152,7 @@ test('端点切换即使未提供凭据也销毁参考目录', async () => {
   }
 });
 
-test('原生登录前给出分组、参考费用与非遮罩输入提醒', async () => {
+test('原生登录前只提示创建 Key、选模和不要共享终端', async () => {
   const f = await fixture();
   try {
     const notifications: { type: string; message?: string }[] = [];
@@ -167,23 +167,17 @@ test('原生登录前给出分组、参考费用与非遮罩输入提醒', async
         assert.equal(notifications[0].type, 'info');
         const text = notifications[0].message ?? '';
         for (const expected of [
-          /官网/,
-          /普通.*API Key/,
-          /分组/,
-          /Responses/,
-          /第三方客户端/,
-          /Pi参考/,
-          /非.*String.*账单/,
+          /www\.string\.ink/,
+          /普通 API Key/,
+          /目录刷新/,
+          /\/model/,
+          /Ctrl\+S/,
+          /Enter 只切换当前会话/,
           /录屏/,
           /共享终端/,
-          /1\.4/,
-          /非遮罩/,
-          /no default model/,
-          /string-ai-model/,
-          /Ctrl\+S/,
-          /插件不切模、不写设置/,
         ])
           assert.match(text, expected);
+        assert.doesNotMatch(text, /Responses|第三方客户端|Pi参考|no default model|插件不切模/);
         assert.equal(prompt.type, 'secret');
         return 'fixture-login';
       },

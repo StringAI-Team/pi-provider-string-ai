@@ -34,6 +34,142 @@ async function harness(mode = 'tui', endpoint = 'https://example.invalid/proxy/v
     gateAuth: (gate: Promise<void> | undefined) => { authGate = gate; },
     configure: (value: boolean) => { configured = value; }, identity: (k?: string, url = endpoint) => { key = k; endpoint = url; } };
 }
+test('首次未配置Key显示登录引导，不查询或误判后端能力', async () => {
+  const old = process.env.PI_OFFLINE; delete process.env.PI_OFFLINE;
+  const h = await harness(); h.configure(false); h.identity(undefined);
+  try {
+    await h.events.get('session_start')!({}, h.ctx); await flush();
+    assert.equal(h.calls.length, 0);
+    assert.match(h.status.at(-1)!, /未配置 API Key.*\/login string-ai/);
+    assert.doesNotMatch(h.status.filter(Boolean).join(''), /后端未支持|接口未找到|USD 0|账本余额 0/);
+    await h.commands.get('string-ai-balance').handler('', h.ctx);
+    assert.match(h.notices.at(-1)!, /未配置 API Key.*\/login string-ai/);
+    assert.equal(h.calls.length, 0);
+  } finally { await h.events.get('session_shutdown')!({}, h.ctx); if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
+});
+
+test('已配置但原生认证未解析出Key仍给登录提示，不查询后端', async () => {
+  const old = process.env.PI_OFFLINE; delete process.env.PI_OFFLINE;
+  const h = await harness(); h.identity(undefined);
+  try {
+    await h.events.get('session_start')!({}, h.ctx); await flush();
+    assert.match(h.status.at(-1)!, /未配置 API Key.*\/login string-ai/);
+    assert.equal(h.calls.length, 0);
+  } finally { await h.events.get('session_shutdown')!({}, h.ctx); if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
+});
+
+test('有Key离线启动明确显示未联网，不推断接口支持情况', async () => {
+  const old = process.env.PI_OFFLINE; process.env.PI_OFFLINE = '';
+  const h = await harness();
+  try {
+    await h.events.get('session_start')!({}, h.ctx); await flush();
+    assert.match(h.status.at(-1)!, /离线.*未联网/);
+    assert.equal(h.calls.length, 0);
+    assert.doesNotMatch(h.status.at(-1)!, /后端未支持|接口未找到/);
+  } finally { await h.events.get('session_shutdown')!({}, h.ctx); if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
+});
+
+test('首次原生认证解析异常不得冒充服务端401', async () => {
+  const old = process.env.PI_OFFLINE; delete process.env.PI_OFFLINE;
+  const h = await harness(); h.failAuth(true);
+  try {
+    await h.events.get('session_start')!({}, h.ctx); await flush();
+    await h.commands.get('string-ai-balance').handler('', h.ctx);
+    assert.match(h.notices.at(-1)!, /认证解析失败/);
+    assert.doesNotMatch(h.notices.at(-1)!, /401|后端未支持|fixture-sensitive/);
+    assert.equal(h.calls.length, 0);
+  } finally { await h.events.get('session_shutdown')!({}, h.ctx); if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
+});
+
+test('首次认证解析失败后移除配置恢复未配置Key提示', async () => {
+  const old = process.env.PI_OFFLINE; delete process.env.PI_OFFLINE;
+  const h = await harness(); h.failAuth(true);
+  try {
+    await h.ui.refresh(h.ctx);
+    assert.match(h.provider.account.statusLabel(), /认证解析失败/);
+    h.failAuth(false); h.configure(false);
+    await h.commands.get('string-ai-balance').handler('', h.ctx);
+    assert.match(h.notices.at(-1)!, /未配置 API Key/);
+    assert.doesNotMatch(h.notices.at(-1)!, /认证解析失败|401|404/);
+    assert.equal(h.calls.length, 0);
+  } finally { await h.events.get('session_shutdown')!({}, h.ctx); if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
+});
+
+test('无baseUrl首次认证解析失败后移除配置清除旧解析错误', async () => {
+  const old = process.env.PI_OFFLINE; delete process.env.PI_OFFLINE;
+  const { registerAccountUI } = await import('../src/account-ui.js');
+  const provider = createStringAiProvider(config());
+  const commands = new Map<string, any>(); const notices: string[] = [];
+  let configured = true; let authCalls = 0; let requests = 0;
+  const pi = { on() {}, registerCommand: (name: string, command: any) => commands.set(name, command) } as unknown as ExtensionAPI;
+  const ctx = { mode: 'rpc', hasUI: false, modelRegistry: {
+    getProviderAuthStatus: () => ({ configured }), getProvider: () => provider,
+    getProviderAuth: async () => { authCalls++; throw new Error('fixture-sensitive-error'); },
+  }, ui: { notify: (text: string) => notices.push(text) } } as unknown as ExtensionContext;
+  const ui = registerAccountUI(pi, provider, { fetch: async () => { requests++; throw new Error('unexpected-account-request'); } });
+  try {
+    assert.equal(provider.baseUrl, undefined, '不得使用harness的默认端点掩盖undefined到undefined路径');
+    await ui.refresh(ctx);
+    assert.match(provider.account.statusLabel(), /认证解析失败/);
+    for (const slot of Object.values(provider.account.snapshot())) assert.deepEqual(slot, { stale: false, error: 'auth_resolution' });
+    configured = false;
+    await commands.get('string-ai-balance').handler('', ctx);
+    assert.equal(authCalls, 1, '未配置时不再解析认证');
+    assert.equal(requests, 0);
+    assert.match(notices.at(-1)!, /未配置 API Key.*\/login string-ai/);
+    assert.doesNotMatch(notices.at(-1)!, /认证解析失败|401|404|fixture-sensitive/);
+    for (const slot of Object.values(provider.account.snapshot())) assert.deepEqual(slot, { stale: false });
+  } finally { if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
+});
+
+test('同一Key本地解析恢复但离线时清除旧解析错误', async () => {
+  const old = process.env.PI_OFFLINE; process.env.PI_OFFLINE = '';
+  const h = await harness();
+  try {
+    await h.ui.refresh(h.ctx);
+    h.failAuth(true); await h.ui.refresh(h.ctx);
+    assert.match(h.provider.account.statusLabel(), /认证解析失败/);
+    h.failAuth(false); await h.commands.get('string-ai-balance').handler('', h.ctx);
+    assert.match(h.notices.at(-1)!, /离线.*待查询/);
+    assert.doesNotMatch(h.notices.at(-1)!, /认证解析失败|401|404/);
+    assert.equal(h.calls.length, 0);
+  } finally { await h.events.get('session_shutdown')!({}, h.ctx); if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
+});
+
+test('R2同Key认证解析恢复只清解析错误，保留在途目录真实403价卡拒绝', async () => {
+  const old = process.env.PI_OFFLINE; process.env.PI_OFFLINE = '';
+  const f = await fixture(); const h = await harness('rpc', f.baseUrl);
+  let held: import('node:http').ServerResponse | undefined;
+  try {
+    await h.ui.refresh(h.ctx);
+    f.state.handler = (req, res) => {
+      assert.equal(req.method, 'GET'); assert.equal(req.url, '/v1/models'); held = res;
+    };
+    delete process.env.PI_OFFLINE;
+    const pending = h.provider.refreshModels!(refreshContext('fixture-key').context).then(() => undefined, (error) => error);
+    for (let i = 0; i < 200 && !held; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(held, '目录请求必须先在途，随后才触发认证解析异常');
+    process.env.PI_OFFLINE = ''; h.failAuth(true);
+    await h.ui.refresh(h.ctx);
+    for (const slot of Object.values(h.provider.account.snapshot())) assert.equal(slot.error, 'auth_resolution');
+    held.writeHead(403, { 'content-type': 'application/json' }); held.end('{}');
+    assert.equal((await pending).code, 'permission');
+    assert.deepEqual(h.provider.account.snapshot().pricing, { stale: false, error: 'permission' });
+    h.failAuth(false); await h.commands.get('string-ai-balance').handler('', h.ctx);
+    assert.deepEqual(h.provider.account.snapshot(), {
+      balance: { stale: false }, billing: { stale: false }, pricing: { stale: false, error: 'permission' },
+    }, '本地解析恢复不得清除较新的真实403');
+    assert.match(h.provider.account.priceLabel('fixture-model'), /权限不足（403）/);
+    assert.doesNotMatch(h.notices.at(-1)!, /认证解析失败|账户信息待查询，尚未验证接口/);
+    assert.deepEqual(f.requests.map((request) => request.url), ['/v1/models']);
+    assert.equal(h.calls.length, 0, '离线恢复不查询账户');
+    assert.deepEqual(h.provider.getModels(), []); assert.deepEqual(h.refreshes, []);
+  } finally {
+    held?.destroy(); await f.close();
+    if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old;
+  }
+});
+
 test('账户状态变化不得调用宿主registry刷新', async () => {
   const old = process.env.PI_OFFLINE; delete process.env.PI_OFFLINE;
   const h = await harness();
@@ -169,7 +305,7 @@ test('价卡失效也提示重开；notify抛错仍保留状态栏且不刷新re
     assert.equal(h.notices.length, 1);
     h.provider.account.clear();
     assert.equal(h.notices.length, 2);
-    assert.ok(h.provider.getModels().every((model) => !model.name.includes('String 估算')));
+    assert.ok(h.provider.getModels().every((model) => !model.name.includes('String 积分')));
     assert.match(h.status.at(-1)!, /重新打开.*\/model/);
     h.ctx.ui.notify = () => { throw new Error('fixture-closed-ui'); };
     h.timers.get(1)!(); await flush();
@@ -187,11 +323,13 @@ test('TUI启动/任务结束/60秒刷新与手动余额；加载不联网，shut
     assert.deepEqual(h.calls, []); assert.equal(h.timers.size, 0);
     await h.events.get('session_start')!({}, h.ctx); await flush();
     assert.equal(h.calls.length, 2); assert.equal(h.timers.size, 1);
-    assert.match(h.status.at(-1)!, /-5.*0.5.*2026-10-26/);
+    assert.match(h.status.at(-1)!, /账本余额 -5 积分.*0.5.*2026-10-26/);
+    assert.doesNotMatch(h.status.at(-1)!, /USD|\$|美元|未换算/);
     await h.events.get('agent_end')!({}, h.ctx); await flush(); assert.equal(h.calls.length, 4);
     h.timers.get(1)!(); await flush(); assert.equal(h.calls.length, 6);
     await h.commands.get('string-ai-balance').handler('', h.ctx); assert.equal(h.calls.length, 8);
-    assert.match(h.notices.at(-1)!, /余额.*-5/);
+    assert.match(h.notices.at(-1)!, /账本余额 -5 积分/);
+    assert.doesNotMatch(h.notices.at(-1)!, /USD|\$|美元|未换算/);
     assert.deepEqual(h.refreshes, [], '包括后台、timer、任务结束和手动查询均不得刷新registry');
     await h.events.get('session_shutdown')!({}, h.ctx); assert.equal(h.timers.size, 0);
     const n = h.status.length; h.provider.account.clear(); assert.equal(h.status.length, n);

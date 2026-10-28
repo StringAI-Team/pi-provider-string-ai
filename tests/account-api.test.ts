@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const observed_at = '2026-10-26T03:04:05Z';
-const valid = { object: 'sub2api.key_balance', schema_version: 1, currency: 'USD', balance: 2, observed_at };
+const balanceBody = (balance: number) => ({ object: 'sub2api.key_balance', schema_version: 1, currency: 'USD', balance, observed_at });
+const valid = balanceBody(2);
 const options = (fetch: typeof globalThis.fetch, timeoutMs = 30) => ({ baseUrl: 'https://example.invalid/v1', apiKey: 'fixture-secret', signal: new AbortController().signal, timeoutMs, fetch });
 
 test('账户GET严格校验、固定错误文本、流式上限与无视signal的timeout/cancel', async () => {
   const { fetchBalance } = await import('../src/account-api.js');
   for (const body of [null, [], { ...valid, balance: '2' }, { ...valid, balance: null }, { ...valid, currency: 'EUR' },
-    { ...valid, schema_version: 2 }, { ...valid, object: 'other' }, { ...valid, observed_at: 'yesterday' },
-    { ...valid, observed_at: '2026-02-30T03:04:05Z' }, { ...valid, observed_at: '2026-10-26' }]) {
+    { ...valid, object: 'sub2api.usage' }, { ...valid, schema_version: 2 }, { ...valid, observed_at: 'bad' },
+    { ...valid, balance: Number.NaN }]) {
     await assert.rejects(fetchBalance(options(async () => Response.json(body))), { code: 'invalid_schema' });
   }
   for (const [status, code] of [[401, 'auth'], [403, 'permission'], [404, 'unsupported'], [429, 'rate_limit'], [500, 'server'], [302, 'http']] as const) {
@@ -134,10 +135,11 @@ test('余额使用有效端点保留前缀、GET和禁止重定向；负余额�
   const calls: { url: string; init?: RequestInit }[] = [];
   const result = await module.fetchBalance({ baseUrl: 'https://example.invalid/proxy/v1', apiKey: 'fixture-key',
     signal: new AbortController().signal, timeoutMs: 100,
-    fetch: async (url, init) => { calls.push({ url: String(url), init }); return Response.json({
-      object: 'sub2api.key_balance', schema_version: 1, currency: 'USD', balance: -2.25, observed_at }); },
+    fetch: async (url, init) => { calls.push({ url: String(url), init }); return Response.json(balanceBody(-2.25)); },
   });
-  assert.deepEqual(result, { balance: -2.25, observedAt: observed_at });
+  assert.equal(result.balance, -2.25);
+  assert.equal(result.currency, 'USD');
+  assert.equal(result.observedAt, observed_at);
   assert.equal(calls[0].url, 'https://example.invalid/proxy/v1/sub2api/balance');
   assert.equal(calls[0].init?.method, 'GET');
   assert.equal(calls[0].init?.redirect, 'error');

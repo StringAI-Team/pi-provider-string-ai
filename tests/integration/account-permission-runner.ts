@@ -46,7 +46,7 @@ f.state.handler = (req, res) => {
     effective_rate_multiplier: multiplier, data: [{ id: 'fixture-model', available: true, billing_mode: 'token', estimated: true, input: 7, output: 9, cache_read: null, cache_write: null }] };
   else assert.fail(`未预期的路径：${path}`);
   const release = () => send(res, denied ? { error: { code: 'GROUP_REQUIRED' } } : body, denied ? 403 : 200);
-  if ((holdAccount && path.startsWith('/v1/sub2api/')) || (holdPricing && path.endsWith('/pricing'))) {
+  if ((holdAccount && ['/v1/sub2api/balance', '/v1/sub2api/billing', '/v1/sub2api/pricing'].includes(path)) || (holdPricing && path.endsWith('/pricing'))) {
     heldAccount.set(path.split('/').at(-1)!, { response: res, send: release }); return;
   }
   release();
@@ -95,7 +95,7 @@ try {
     for (const { send: release } of heldAccount.values()) release();
     await new Promise<void>((resolve) => setImmediate(resolve));
     for (const slot of Object.values(f.provider.account.snapshot())) assert.equal(slot.value, undefined, '401后迟到成功不得复活');
-    assert.ok(!statuses.at(-1)?.includes('USD 42') && !statuses.at(-1)?.includes('USD 84'));
+    assert.ok(!statuses.at(-1)?.includes('账本余额 42') && !statuses.at(-1)?.includes('账本余额 84'));
   } else {
     assert.equal(f.provider.account.snapshot().pricing.value, undefined, '目录403立即撤销旧价卡');
     assert.deepEqual(f.provider.account.snapshot().balance, before.balance, '目录403不清空独立钱包快照');
@@ -117,8 +117,8 @@ try {
       assert.equal(after.billing.value?.multiplier, 0.5, '403先到仍接收独立billing成功响应');
     }
     assert.equal(after.pricing.value, undefined, '目录403必须撤销相关价卡，迟到成功不得复活');
-    if (noGroup) assert.match(statuses.at(-1)!, /USD (42|84).*Key 认证\/权限失败/);
-    else assert.match(statuses.at(-1)!, input.scenario === 'wallet-first' ? /USD 42.*Key 1×/ : /USD 84.*Key 0\.5×/);
+    if (noGroup) assert.match(statuses.at(-1)!, /账本余额 (42|84) 积分.*Key 权限不足（403）/);
+    else assert.match(statuses.at(-1)!, input.scenario === 'wallet-first' ? /账本余额 42 积分.*Key 1×/ : /账本余额 84 积分.*Key 0\.5×/);
   }
   assert.deepEqual(f.provider.getModels(), []);
   assert.ok(runtime.getAvailableSnapshot().every((model) => model.provider !== 'string-ai'));

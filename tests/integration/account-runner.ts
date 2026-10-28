@@ -57,9 +57,10 @@ try {
   await session.setModel(before); // 模拟用户明确选择，插件不得自动选模。
   const selectedBefore = session.model;
   delete process.env.PI_OFFLINE;
-  const beforeStart = f.requests.filter((r) => r.url?.includes('/balance')).length;
+  const walletRequest = (url?: string) => url !== undefined && new URL(url, base).pathname === '/proxy/v1/sub2api/balance';
+  const beforeStart = f.requests.filter((r) => walletRequest(r.url)).length;
   await (session as any)._extensionRunner.emit({ type: 'session_start' });
-  await wait(() => f.requests.filter((r) => r.url?.includes('/balance')).length > beforeStart);
+  await wait(() => f.requests.filter((r) => walletRequest(r.url)).length > beforeStart);
   await wait(() => nativeProvider.account.snapshot().pricing.value?.data.length === 1);
   const commands = services.resourceLoader.getExtensions().extensions.flatMap((e: any) => [...e.commands.keys()]);
   assert.ok(commands.includes('string-ai-balance'), 'manifest must register manual balance command');
@@ -70,13 +71,14 @@ try {
   assert.equal(onlineRefresh.errors.size, 0);
   const quoted = runtime.getAvailableSnapshot().find((m) => m.provider === 'string-ai')!;
   assert.deepEqual({ ...quoted, name: before.name }, before);
-  assert.match(statuses.at(-1)!, /-7.5.*0.75.*2026-10-26/);
+  assert.match(statuses.at(-1)!, /账本余额 -7\.5 积分.*0.75.*2026-10-26/);
+  assert.doesNotMatch(statuses.at(-1)!, /USD|\$|美元|未换算/);
   assert.equal(session.model, selectedBefore);
   assert.equal(settings.getDefaultModel(), undefined);
   await session.prompt('/string-ai-balance');
   await new Promise((r) => setTimeout(r, 50));
   nativeProvider.account.clear();
-  assert.ok(nativeProvider.getModels().every((m: { name: string }) => !m.name.includes('String 估算')));
+  assert.ok(nativeProvider.getModels().every((m: { name: string }) => !m.name.includes('String 积分')));
   // 内存数据立即清空，宿主快照由下一次原生 /model 全量刷新更新。
   await session.prompt('/string-ai-balance');
   holdCatalog = true;
@@ -103,14 +105,15 @@ try {
     const lines = selector.render(width).map((line: string) => stripVTControlCharacters(line));
     const rendered = lines.join('\n');
     const content = rendered.replace(/\s/g, '');
-    for (const text of ['fixture-model', 'String估算', 'Key0.75×', '模型1.5×', 'USD/M', 'in7', 'out9',
-      'cacheR/W?/1', '已含倍率', 'standard', '短上下文', '默认reasoning', '非账单', observed_at]) assert.ok(content.includes(text), `${width}列缺少可读字段：${text}\n${rendered}`);
+    for (const text of ['fixture-model', 'String积分', 'Key0.75×', '模型1.5×', '积分/百万token', 'in7', 'out9',
+      'cacheR/W?/1', 'standard', '短上下文', '默认reasoning', '2026-10-26 11:04:05']) assert.ok(content.includes(text), `${width}列缺少可读字段：${text}\n${rendered}`);
+    assert.doesNotMatch(content, /USD|\$|美元/, `${width}列不得把原始积分写成美元`);
     assert.ok(lines.every((line: string) => visibleWidth(line) <= width), `${width}列不得横向溢出`);
     writeFileSync(join(input.root, `model-selector-${width}.txt`), rendered);
   }
   selector.dispose(); selector = undefined;
   delete process.env.PI_OFFLINE;
-  const count = () => f.requests.filter((r) => r.url?.includes('/balance')).length;
+  const count = () => f.requests.filter((r) => walletRequest(r.url)).length;
   const first = count();
   await (session as any)._extensionRunner.emit({ type: 'agent_end', messages: [] });
   await wait(() => count() > first);
@@ -135,7 +138,7 @@ try {
   assert.equal(nativeProvider.account.snapshot().balance.value?.balance, -7.5);
   assert.equal(nativeProvider.account.snapshot().billing.value, undefined);
   assert.deepEqual(nativeProvider.account.snapshot().pricing.value?.data, []);
-  assert.match(statuses.at(-1)!, /USD -7\.5.*Key 认证\/权限失败/);
+  assert.match(statuses.at(-1)!, /账本余额 -7\.5 积分.*Key 权限不足（403）/);
   assert.ok(!statuses.at(-1)!.includes('0.75'));
   assert.ok(runtime.getAvailableSnapshot().every((m) => m.provider !== 'string-ai'));
   assert.ok(!f.requests.slice(beforeGroupDenied).some((r) => r.url?.includes('/pricing')), '空目录不请求价卡');
@@ -149,7 +152,7 @@ try {
   assert.ok(!statuses.at(-1)?.includes('-7.5'), 'endpoint change clears account before new network');
   const requestStart = f.requests.length;
   await session.prompt('/string-ai-balance');
-  assert.ok(f.requests.slice(requestStart).every((r) => r.url?.startsWith('/effective/v1/sub2api/')));
+  assert.deepEqual(f.requests.slice(requestStart).map((r) => r.url).sort(), ['/effective/v1/sub2api/balance', '/effective/v1/sub2api/billing']);
   assert.equal(f.requests.slice(requestStart).length, 2, 'no confirmed catalog at new endpoint, no pricing query');
   await runtime.login('string-ai', 'api_key', { prompt: async () => 'fixture-key-b', notify() {} });
   assert.ok(!statuses.at(-1)?.includes('-7.5'));

@@ -15,16 +15,17 @@ test('Provider装饰名称不改变精确ID/协议/端点/能力/参考cost，�
     const before = f.provider.getModels()[0];
     await f.provider.account.refresh(before ? [before.id] : [], response);
     const after = f.provider.getModels()[0];
-    assert.match(after.name, /String.*估算.*8.*16/);
+    assert.match(after.name, /String 积分\/百万token in 8 out 16/);
+    assert.doesNotMatch(after.name, /USD|\$|美元/);
     assert.deepEqual({ ...after, name: before.name }, before);
     await f.models.refresh({ allowNetwork: false });
-    assert.match(f.models.getModels().find((m) => m.provider === 'string-ai')!.name, /String.*估算/);
+    assert.match(f.models.getModels().find((m) => m.provider === 'string-ai')!.name, /String 积分/);
     await f.setKey('fixture-b'); await f.models.getAuth('string-ai');
     assert.equal(f.provider.account.snapshot().balance.value, undefined);
     await f.setKey('fixture-a'); await f.models.getAuth('string-ai');
     assert.deepEqual(f.provider.getModels(), []);
     await f.models.refresh({ allowNetwork: true });
-    assert.ok(!f.provider.getModels()[0].name.includes('String 估算'));
+    assert.ok(!f.provider.getModels()[0].name.includes('String 积分'));
     await f.provider.account.refresh(['fixture-model'], response);
     await f.provider.refreshModels!(refreshContext('fixture-a', { baseUrl: f.baseUrl.replace('/v1', '/other/v1'), allowNetwork: false }).context);
     assert.equal(f.provider.account.snapshot().balance.value, undefined);
@@ -87,7 +88,7 @@ for (const change of ['key', 'key-aba', 'endpoint', 'endpoint-aba'] as const) {
       await f.provider.refreshModels!(refreshContext(key, { baseUrl: endpoint }).context);
       await f.provider.account.refresh(['fixture-model'], async (url) => {
         const value = await (await response(url)).json();
-        if (String(url).endsWith('/balance')) value.balance = 17;
+        if (new URL(String(url)).pathname.endsWith('/balance')) { value.balance = 17; }
         return Response.json(value);
       });
       const before = f.provider.account.snapshot();

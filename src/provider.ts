@@ -74,7 +74,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       interaction.notify({
         type: 'info',
         message:
-          '请在 String 官网创建普通 API Key 时选择支持目标模型协议（Responses、Messages 或 Chat Completions）和第三方客户端的分组；Pi 无需再传 group。Pi参考模型能力与费用仅为兼容参考，非 String 能力确认或 String 账单。Pi 1.4 的 secret 输入是非遮罩输入，请不要录屏或共享终端。保存 Key 后等目录刷新和选模引导，也可用 /string-ai-model 查看操作提示；在原生 /model 高亮模型后按 Ctrl+S 保存默认，Enter 仅切换当前会话。插件不切模、不写设置。宿主首次 no default model 红字只是未设内置默认的提示，不等于认证失败；真实目录或权限错误仍需检查。',
+          '在 https://www.string.ink 创建普通 API Key，然后在此输入。保存后等待目录刷新；用 /model 选择，Ctrl+S 保存默认，Enter 只切换当前会话。输入时不要录屏或共享终端。',
       });
       // 提示后仍调用原生登录；凭据持久化与取消语义由 Pi 管理。
       if (!nativeAuth.login) throw new Error('String AI 原生 API Key 登录不可用。');

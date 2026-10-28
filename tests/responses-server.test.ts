@@ -7,7 +7,7 @@ import { fixtureKey } from './integration/sandbox.js';
 test('metadata夹具不规范化原始请求路径，也不接受代理绝对URL', async () => {
   const server = await startResponsesServer();
   try {
-    for (const path of ['/v1/sub2api/other/../balance', 'http://example.invalid/v1/sub2api/balance']) {
+    for (const path of ['/v1/sub2api/balance/../balance', 'http://example.invalid/v1/sub2api/balance']) {
       const status = await new Promise<number | undefined>((resolve, reject) => {
         const req = request({ host: '127.0.0.1', port: server.port, path, method: 'GET',
           headers: { Authorization: `Bearer ${fixtureKey}` } }, (response) => {
