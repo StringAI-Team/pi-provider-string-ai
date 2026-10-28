@@ -26,6 +26,29 @@ test('默认目录接受 Claude、Grok 与 OpenAI 的精确原生参考模板', 
   } finally { await f.close(); }
 });
 
+test('String DeepSeek 目录使用 Responses 精确档案', async () => {
+  const f = await fixture();
+  try {
+    const ids = ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4.1-flash'];
+    const provider = createStringAiProvider(parseConfig({ version: 1, baseUrl: f.baseUrl, useBuiltinModels: true, allowInsecureLocalhost: true }));
+    f.models.setProvider(provider); f.state.data = ids.map((id) => ({ id }));
+    await f.setKey('fixture-deepseek'); await f.models.refresh();
+    const models = await f.models.getAvailable();
+    assert.deepEqual(models.map((model) => model.id), ids);
+    assert.ok(models.every((model) => model.api === 'openai-responses' && model.provider === 'string-ai' && model.reasoning));
+    assert.deepEqual(models[0]?.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+    f.state.handler = (_req, res) => { res.writeHead(400, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: '仅截获请求' } })); };
+    await f.models.completeSimple(models[0], { messages: [] }, { reasoning: 'high' });
+    const request = f.requests.at(-1)!;
+    assert.equal(new URL(request.url!, f.baseUrl).pathname, '/v1/responses');
+    const body = JSON.parse(request.body);
+    assert.equal(body.model, ids[0]);
+    assert.equal(body.store, false);
+    assert.equal(body.thinking, undefined);
+    assert.equal(body.max_tokens, undefined);
+  } finally { await f.close(); }
+});
+
 
 test('Claude 原生 Messages 流发送到单一 /v1/messages 并生成文本终态', async () => {
   const f = await fixture();

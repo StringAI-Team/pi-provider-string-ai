@@ -108,7 +108,7 @@ node .\dist\string-pi.js --manage
 可选模型来自**当前 Key 的服务目录**，不是 Pi 内置模型全集。模型 ID 必须精确匹配，不按前缀、`owned_by` 或显示名猜测能力。
 
 1. 显式配置的 String AI 模型档案优先。
-2. 当前分支在默认官方端点、未显式提供 `models` 或旧模板开关时，精确匹配 Pi 内置 OpenAI、Anthropic（Claude）、xAI（Grok）的**兼容参考模板**。跨来源同 ID 有歧义时不自动注册。名称有“Pi参考”标记，状态有参考模型数量；这不是支持任意系列或任意别名的保证。
+2. 当前分支在默认官方端点、未显式提供 `models` 或旧模板开关时，精确匹配 Pi 内置 OpenAI、Anthropic（Claude）、xAI（Grok）的**兼容参考模板**。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 使用 String 实测的 Responses 档案，不套用 Pi 的 Chat Completions 模板。跨来源同 ID 有歧义时不自动注册。名称有“Pi参考”标记，状态有参考模型数量；这不是支持任意系列或任意别名的保证。
 3. 未匹配模型保持不可选；不会给未知模型虚构上下文、输出上限或免费价格。
 
 **参考模板不是 String 实测能力；Pi 显示的费用是上游参考估算，不是当前 Key 分组的结算账单。** 实际费用、限额、路由与可用能力以官网和该 Key 的真实调用为准。参考模板保留原生推理档位和费用阶梯，但不复制上游请求头、地址、采样参数或专有兼容开关。
@@ -132,7 +132,7 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 }
 ```
 
-不要用此例覆盖自己的其他设置。新开关 `useBuiltinModels` 启用上述三个模型系列；旧 `useBuiltinOpenAIModels` 仍保留 OpenAI-only 语义，不静默扩大已有明确配置。显式 `useBuiltinModels: false` 且未单独启用旧开关时关闭参考模板。保留 `models` 而不启用参考模板时，只使用显式档案。
+不要用此例覆盖自己的其他设置。新开关 `useBuiltinModels` 启用上述模型系列和三个 DeepSeek Responses 档案；旧 `useBuiltinOpenAIModels` 仍保留 OpenAI-only 语义，不静默扩大已有明确配置。显式 `useBuiltinModels: false` 且未单独启用旧开关时关闭参考模板。保留 `models` 而不启用参考模板时，只使用显式档案。
 
 已确认的备用地址是 `https://ai.qpcmqam.cn/v1`，仅手动切换，不自动跨域重发。使用时在 `string-ai.json` 同时设置 `baseUrl` 为该地址和 `useBuiltinModels: true`；不填写 Key，修改后 `/reload`、`/string-ai-refresh`。默认主地址保持不变。
 
@@ -179,7 +179,7 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 
 - 支持 Responses、Anthropic Messages、Chat Completions 的原生 HTTP/SSE 适配器；宿主默认 `auto` 选择 SSE，显式 WebSocket 拒绝。每个模型按档案选定单一协议，不因失败跨协议、模型或 Key 重发。
 - 经插件自身的请求路径固定初始模型 ID、协议、provider、端点和类型；原 `onPayload` 恰好调用一次并 await，回调完成后及实际发送前拒绝身份变动。最终 `model`、`stream:true` 按初始快照校验；Responses 额外要求 `store:false`，Messages 不混入该字段。Messages 拒绝调用方传入的外部 `options.client`，防止替换受控 fetch。`store:false` **不等于服务无日志或 Pi 不保存会话**。
-- 参考模板仅白名单保留必要请求语义：Claude adaptive thinking/禁温度标记、Grok 禁长缓存标记及加密推理字段；不继承官方端点、认证、fallback 或会话扩展，也不把 `string-ai` 伪装为上游 Provider。
+- 参考模板仅白名单保留必要请求语义：Claude adaptive thinking/禁温度标记、Grok 禁长缓存标记及加密推理字段。三个 DeepSeek ID 固定走 `/v1/responses`，不继承 Pi Chat Completions 的 `thinkingFormat` 或 `max_tokens`。价卡返回 `account_dependent` 时没有可展示单价；档案中的 `cost: 0` 只为满足模型类型，不是免费或结算价。
 - Provider 禁用内部重试，但 Pi agent 层、其他扩展和手工重试是另一层；限额测试可在自己的设置中禁用 agent 重试，不能声称全局零重复计费。
 - 模型目录只在内存中保存，不从磁盘恢复；换 Key/端点隔离目录，401/403 清除可用性。重启离线没有模型可选。
 - **原版 Pi 1.4.0 的 SEC-01 限制仍存在**：同名 `models.json` 覆盖可能导致宿主全局 adapter 绕过插件检查。不要为 `string-ai` 再叠加模型、端点或协议覆盖；高级配置使用插件自身配置。插件不是其他扩展或用户代码的安全沙箱，服务端仍须校验 Key/分组/模型/额度。

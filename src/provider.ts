@@ -13,6 +13,7 @@ import { openAIResponsesApi, anthropicMessagesApi, openAICompletionsApi } from '
 import { normalizeBaseUrl, type StringAiConfig, type StringAiApi } from './config.js';
 import { CatalogError, discoverModels } from './catalog.js';
 import { AccountState } from './account-state.js';
+import { deepSeekResponseProfiles } from './deepseek-responses.js';
 
 /** 最近一次认证解析与目录检查的脱敏快照；不主动读环境或联网。 */
 export interface StringAiStatus {
@@ -336,6 +337,9 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
         throw failure;
       }
       const profiles = new Map(config.models.map((profile) => [profile.id, profile]));
+      for (const profile of deepSeekResponseProfiles) {
+        if (!profiles.has(profile.id)) profiles.set(profile.id, profile);
+      }
       const discoveredXaiIds = new Set<string>();
       const discovered: Model<StringAiApi>[] = catalog.flatMap(({ id }) => {
         const profile = profiles.get(id);

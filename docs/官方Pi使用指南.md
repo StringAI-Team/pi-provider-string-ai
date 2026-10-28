@@ -46,7 +46,7 @@ pi list
 
 选择 `string-ai` 下当前 Key 实际返回的模型，例如 `gpt-6-astra` **仅在列表中出现时选择**。登录成功不等于 Key 有余额或已通过真实推理。
 
-默认端点是 `https://www.string.ink/v1`，全新安装无需创建 `string-ai.json`。插件使用当前 Key 的 `/v1/models` 目录，与 Pi 内置 OpenAI、Anthropic/Claude、xAI/Grok **完整 ID 精确匹配且无歧义**的参考模板；未知模型不凭名字猜测。参考模板在名称和状态中有提示，能力未代表 String 实测，Pi 费用估算不是 String 分组账单。
+默认端点是 `https://www.string.ink/v1`，全新安装无需创建 `string-ai.json`。插件使用当前 Key 的 `/v1/models` 目录，与 Pi 内置 OpenAI、Anthropic/Claude、xAI/Grok **完整 ID 精确匹配且无歧义**的参考模板。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 固定使用 `/v1/responses`；未知模型不凭名字猜测。参考模板在名称和状态中有提示，能力未代表 String 实测，Pi 费用估算不是 String 分组账单。
 
 辅助命令：
 
@@ -130,7 +130,7 @@ pi --provider string-ai --model gpt-6-astra --thinking xhigh
 }
 ```
 
-然后 `/reload` 并刷新。旧 `useBuiltinOpenAIModels` 仍仅开启 OpenAI，不自动扩展；新 `useBuiltinModels` 才覆盖上述三个来源。别名模型可以提供完整能力档案并设置 `api`（`openai-responses`、`anthropic-messages` 或 `openai-completions`），未声明时保持旧 Responses 行为。不要覆盖自己已有的完整配置；插件不会代删文件。显式档案优先于参考模板；保留显式 `models` 且不启用参考模板时，仍按显式列表工作。
+然后 `/reload` 并刷新。旧 `useBuiltinOpenAIModels` 仍仅开启 OpenAI，不自动扩展；新 `useBuiltinModels` 覆盖上述来源，并包含三个 DeepSeek Responses 档案。别名模型可以提供完整能力档案并设置 `api`（`openai-responses`、`anthropic-messages` 或 `openai-completions`），未声明时保持旧 Responses 行为。不要覆盖自己已有的完整配置；插件不会代删文件。显式档案优先于参考模板；保留显式 `models` 且不启用参考模板时，仍按显式列表工作。
 
 使用自定义端点时，参考模板默认关闭，需要主动开启或提供完整有来源的档案。不要把其他服务的 Key 误用于默认 String AI 端点。
 
