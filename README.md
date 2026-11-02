@@ -1,11 +1,11 @@
 # String AI Pi Provider
 
-为官方 Pi 增加 `string-ai` 提供商。当前版本是 `0.1.0-beta.8`，npm 的 `latest` 和 `beta` 都指向它。
+为官方 Pi 增加 `string-ai` 提供商。本版为 `0.1.0-beta.9`，包含 Percho 多会话目录修复。
 
 ## 安装
 
 ```sh
-pi install npm:pi-provider-string-ai@0.1.0-beta.8
+pi install npm:pi-provider-string-ai@0.1.0-beta.9
 pi list
 ```
 
@@ -71,7 +71,7 @@ DeepSeek 当前价卡返回 `account_dependent`，因此没有可显示的固定
 ## 卸载和更新
 
 ```sh
-pi remove npm:pi-provider-string-ai@0.1.0-beta.8
+pi remove npm:pi-provider-string-ai@0.1.0-beta.9
 ```
 
 固定版本不会自动升级。更新时安装新的明确版本，或执行：
@@ -81,3 +81,25 @@ pi update npm:pi-provider-string-ai@beta
 ```
 
 更新插件后执行 `/reload` 或重启。`/logout` 只清除本机 Pi 凭据，不撤销服务端 Key。
+
+
+## Percho 多会话修复与边界
+
+本版包含以下多会话目录修复。
+普通扩展工厂不再逐会话覆盖 Provider；`session_start` 在首个异步边界前查找同运行时实例，完整配置、实现与认证模式兼容才复用，不兼容明确报冲突且不覆盖。已有暖目录在新会话推理前保持可选；请求前目录确认仅作保留的独立防线，不能代替选择器验收。
+同实例、同身份的并发目录 GET 合并，等待受 `timeoutMs` 限制；单个请求取消不取消其他等待者。
+不会跨实例缓存授权、自动切换模型/Key/地址或重发推理。Key/端点发生切换或目录被 401/403 撤销后，需显式刷新。
+
+`allowNetwork: false` 只禁止该次宿主刷新联网，不永久禁用后续请求确认。
+`PI_OFFLINE` 只要存在（包括空串和 `0`），就禁止目录确认和刷新；它不是整个推理传输的防火墙。
+插件无法读取宿主创建时捕获的私有联网设置；要求完全离线的宿主应保持 `PI_OFFLINE` 或阻止请求。
+状态、刷新、余额和选模命令读取当前原生 Provider；关闭一个会话只解除自己的 UI 订阅，不清其他会话的账户数据。
+账户接口 401 也撤销目录；目录 403 只撤销目录及价卡，独立钱包结果保留。
+
+原版 Pi 1.4.0 的 `models.json` 组合分发仍可能在空目录/不同 API 时绕过基础 Provider，走全局适配器。
+该宿主边界不由插件单独修复；本地已有的 opt-in 宿主补丁会等待准入钩子，插件仍在真正发送前同步终检。
+本次验证使用真实公开 SDK、manifest 和 Percho v0.6.6 提取的 listModels/可见性/分组路径及回环模拟服务；涵盖流式期间创建和真实文件工具续轮，不代表完整 Percho 桌面或真实服务验收。
+
+冷启动第一次选模早于 `session_start`，无会话草稿页也可能未加载插件；本修复不承诺这两条路径自动出现模型或自动采用默认。冷启动先完成登录/刷新，再由用户原生选模；完整修复需要宿主在初始选模和草稿查询前建立一次共享 Provider 注册与有效目录屏障。前端已打开选择器的缓存失效也需宿主接线。配置或实现改变时，请重启独立运行时，不用 `/reload` 覆盖其他会话正在使用的实例。
+
+`/string-ai-refresh` 显式委托宿主**全量**模型刷新（可能查询其他已配置 Provider），避免 Pi 1.4.0 局部刷新复活其他 Provider 被过滤模型；不强制 `allowNetwork:true`，遵守宿主创建时捕获的联网策略。删除 `PI_OFFLINE` 后应重启原离线运行时。并发离线 listModels 仍可能废弃冷目录在线发布；插件会提示尚未发布，不冒报成功、不自动重试或切模。

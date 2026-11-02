@@ -15,16 +15,28 @@ const observations: unknown[] = [];
 try {
   writeFileSync(join(input.agentDir, 'string-ai.json'), JSON.stringify({ version: 1, baseUrl: server.baseUrl, allowInsecureLocalhost: true, models: [fixtureProfile] }));
   writeFileSync(join(input.agentDir, 'models.json'), JSON.stringify({ providers: { 'string-ai': { modelOverrides: { [fixtureProfile.id]: { name: '仅名称叠加' } } } } }));
-  const { createAgentSessionServices, SettingsManager } = await import('@earendil-works/pi-coding-agent');
-  const services = await createAgentSessionServices({ cwd: input.cwd, agentDir: input.agentDir,
-    settingsManager: SettingsManager.inMemory({ enableInstallTelemetry: false, enableAnalytics: false, cacheWarming: 'off', retry: { enabled: false } }),
+  const { createAgentSessionServices, createAgentSession, SessionManager, SettingsManager } = await import('@earendil-works/pi-coding-agent');
+  const settingsManager = SettingsManager.inMemory({ enableInstallTelemetry: false, enableAnalytics: false, cacheWarming: 'off', retry: { enabled: false } });
+  const services = await createAgentSessionServices({ cwd: input.cwd, agentDir: input.agentDir, settingsManager,
     resourceLoaderOptions: { additionalExtensionPaths: [input.packageRoot], noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true },
   });
   assert.deepEqual(services.diagnostics, []);
   assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
   const runtime = services.modelRuntime;
+  assert.equal(runtime.getRegisteredNativeProvider('string-ai'), undefined, 'factory 阶段不得提前注册共享 Provider');
+  const bootstrap = await createAgentSession({ cwd: input.cwd, agentDir: input.agentDir, modelRuntime: runtime,
+    resourceLoader: services.resourceLoader, settingsManager, tools: [], sessionManager: SessionManager.inMemory(input.cwd) });
+  try { await bootstrap.session.bindExtensions({}); } finally { bootstrap.session.dispose(); }
+  assert.ok(runtime.getRegisteredNativeProvider('string-ai'), '真实 session_start 后必须注册原生 Provider');
+  // 先完成原生注册触发的离线协调，再进入唯一一次在线目录刷新。
+  const synchronized = await runtime.refresh({ allowNetwork: false });
+  assert.equal(synchronized.aborted, false);
+  assert.equal(synchronized.errors.size, 0);
   assert.equal(server.actions.length, 0);
+  // 本阶段显式联网到已授权回环；PI_OFFLINE 存在时插件现在严格禁止目录GET。
+  delete process.env.PI_OFFLINE;
   const refreshed = await runtime.refresh({ providers: ['string-ai'], allowNetwork: true, force: true });
+  process.env.PI_OFFLINE = '1';
   assert.equal(refreshed.errors.size, 0);
   const model = (await runtime.getAvailable('string-ai')).find((entry) => entry.id === fixtureProfile.id);
   assert.ok(model);

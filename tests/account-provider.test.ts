@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CatalogError } from '../src/catalog.js';
 import { fixture, refreshContext } from './helpers/provider-fixture.js';
 const observed_at = '2026-10-26T03:04:05Z';
 const response = async (url: string | URL | Request) => Response.json(String(url).includes('/balance')
@@ -66,7 +67,11 @@ for (const change of ['key', 'key-aba', 'endpoint', 'endpoint-aba'] as const) {
         res.end(JSON.stringify({ data: [{ id: 'fixture-model' }] }));
       };
       const catalog = f.provider.refreshModels!(refreshContext('fixture-a').context);
-      const rejected = assert.rejects(catalog, { code: 'permission', status: 403 });
+      // 立即观察两种终态，避免取消先于后续断言造成未处理拒绝。
+      const catalogOutcome = catalog.then(
+        () => ({ status: 'fulfilled' as const }),
+        (reason: unknown) => ({ status: 'rejected' as const, reason }),
+      );
       await catalogStarted;
       const signals: AbortSignal[] = [];
       const account = f.provider.account.refresh(['fixture-model'], (url, init) => new Promise<Response>((resolve) => {
@@ -81,6 +86,12 @@ for (const change of ['key', 'key-aba', 'endpoint', 'endpoint-aba'] as const) {
         endpoint = f.baseUrl.replace('/v1', '/other/v1'); f.provider.setAccountEndpoint(endpoint);
         if (change === 'endpoint-aba') { endpoint = f.baseUrl; f.provider.setAccountEndpoint(endpoint); }
       }
+      const outcome = await catalogOutcome;
+      assert.equal(outcome.status, 'rejected', '身份变化必须取消在途目录，而非等待迟到403');
+      if (outcome.status !== 'rejected') assert.fail('目录请求意外成功');
+      assert.ok(outcome.reason instanceof CatalogError);
+      assert.equal(outcome.reason.code, 'cancelled');
+      assert.equal(outcome.reason.status, undefined);
       assert.ok(signals.every((signal) => signal.aborted), '身份变化必须取消全部旧账户请求');
       for (const slot of Object.values(f.provider.account.snapshot())) assert.equal(slot.value, undefined);
       assert.deepEqual(f.provider.getModels(), [], '切回旧身份也不得复活旧目录');
@@ -95,7 +106,7 @@ for (const change of ['key', 'key-aba', 'endpoint', 'endpoint-aba'] as const) {
       assert.equal(before.balance.value?.balance, 17); assert.ok(before.pricing.value);
       const models = f.provider.getModels();
       heldCatalog!.writeHead(403, { 'content-type': 'application/json' }); heldCatalog!.end('{}');
-      await Promise.all(releases.map((release) => release())); await account; await rejected;
+      await Promise.all(releases.map((release) => release())); await account;
       assert.deepEqual(f.provider.account.snapshot(), before, '旧身份目录403不得撤销新身份价卡或钱包');
       assert.deepEqual(f.provider.getModels(), models, '旧目录发布不得覆盖新授权');
     } finally { heldCatalog?.destroy(); await f.close(); }

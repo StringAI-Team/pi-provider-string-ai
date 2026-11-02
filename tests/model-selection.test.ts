@@ -30,14 +30,14 @@ async function fixture(run: (f: {
   const notices: { text: string; type?: string }[] = [];
   const effects = { setModel: 0, prompts: 0 };
   let available = [model('candidate')]; let known = [...available];
-  const provider = { getModels: () => known,
+  const provider = { id: 'string-ai', account: {}, setAccountEndpoint() {}, getModels: () => known,
     getStatus: () => ({ configured: true, modelCount: known.length, unknownCount: 0, checkedAt: 1, stale: false }),
     onCatalogReady: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
   } as unknown as StringAiProvider;
   const ctx = { cwd: root, mode: 'tui', hasUI: true, model: undefined,
     isIdle: () => true, hasPendingMessages: () => false, isProjectTrusted: () => false,
     sessionManager: { getSessionId: () => 'session-a' },
-    modelRegistry: { getAvailable: () => available },
+    modelRegistry: { getRegisteredNativeProvider: () => provider, getAvailable: () => available },
     ui: { notify: (text: string, type?: string) => notices.push({ text, type }),
       select: async (_title: string, options: string[]) => { effects.prompts++; return options[0]; },
       confirm: async () => { effects.prompts++; return true; },

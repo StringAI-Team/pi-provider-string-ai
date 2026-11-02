@@ -7,6 +7,7 @@ import {
   type Api,
   type Credential,
   type StreamOptions,
+  type RefreshModelsContext,
 } from '@earendil-works/pi-ai';
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import { openAIResponsesApi, anthropicMessagesApi, openAICompletionsApi } from '@earendil-works/pi-ai/compat';
@@ -28,27 +29,68 @@ export interface StringAiStatus {
 
 export interface StringAiProvider extends Provider<StringAiApi> {
   readonly account: AccountState;
+  /** 配置/实现/登录策略兼容性；只在同一宿主 registry 内复用，不缓存凭据。 */
+  canReuse(config: StringAiConfig, fixedIdentity: boolean, implementation: string, identity?: string): boolean;
   setAccountEndpoint(baseUrl: string | undefined): void;
-  /** 本地宿主在任何组合分发前调用；同步拒绝，不能替代原生 payload 终检。 */
-  validateRequest(model: Model<Api>, options?: StreamOptions): void;
+  /** 本地宿主在组合分发前等待；热目录同步校验，冷目录异步确认，不能替代发送终检。 */
+  validateRequest(model: Model<Api>, options?: StreamOptions): void | Promise<void>;
   getStatus(): StringAiStatus;
   /** 仅在有效目录发布后通知插件；监听器不能阻塞或改变刷新结果。 */
   onCatalogReady(listener: () => void): () => void;
 }
 
 /** 复用 Pi 原生认证和各协议适配器，不自行转换事件或失败重试。 */
-export function createStringAiProvider(config: StringAiConfig): StringAiProvider {
+function canonicalConfig(config: StringAiConfig): string {
+  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
+    : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)])) : value;
+  return JSON.stringify(canonical({ ...config,
+    baseUrl: config.baseUrl ? normalizeBaseUrl(config.baseUrl, config.allowInsecureLocalhost) : undefined }));
+}
+
+export function createStringAiProvider(config: StringAiConfig, fixedIdentity = false, fixedIdentityId?: string): StringAiProvider {
   config = structuredClone(config);
   if (config.baseUrl)
     config = {
       ...config,
       baseUrl: normalizeBaseUrl(config.baseUrl, config.allowInsecureLocalhost),
     };
+  const compatibility = canonicalConfig(config);
+  const implementation = createStringAiProvider.toString();
   const account = new AccountState(config.timeoutMs);
   account.identify(undefined, config.baseUrl);
   const catalogListeners = new Set<() => void>();
   let generation = 0;
   let authGeneration = 0;
+  // 身份代次不随同身份刷新变化，专门防止 Key/端点 ABA 复活。
+  let identityEpoch = 0;
+  let discovery: { key: string; baseUrl: string; epoch: number; controller: AbortController; promise: Promise<Awaited<ReturnType<typeof discoverModels>>> } | undefined;
+  let confirming: Promise<void> | undefined;
+  let hostRefresh: Promise<void> | undefined;
+  const invalidateIdentity = () => {
+    identityEpoch++;
+    discovery?.controller.abort();
+    discovery = undefined; confirming = undefined;
+  };
+  // 每个等待者独立取消；目录 GET 自身有超时，不能由一个会话取消其他会话。
+  const waitFor = <T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> => new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => { if (timer) clearTimeout(timer); signal?.removeEventListener('abort', cancel); };
+    const cancel = () => { finish(); reject(new CatalogError('cancelled')); };
+    if (signal?.aborted) { void pending.catch(() => {}); cancel(); return; }
+    signal?.addEventListener('abort', cancel, { once: true });
+    timer = setTimeout(() => { finish(); reject(new CatalogError('timeout')); }, config.timeoutMs);
+    pending.then((value) => { finish(); resolve(value); }, (error) => { finish(); reject(error); });
+  });
+  const discover = (key: string, baseUrl: string, signal?: AbortSignal) => {
+    if (!discovery || discovery.key !== key || discovery.baseUrl !== baseUrl || discovery.epoch !== identityEpoch) {
+      const controller = new AbortController();
+      const current = { key, baseUrl, epoch: identityEpoch, controller,
+        promise: discoverModels({ baseUrl, apiKey: key, signal: controller.signal, timeoutMs: config.timeoutMs }) };
+      discovery = current;
+      void current.promise.finally(() => { if (discovery === current) discovery = undefined; }).catch(() => {});
+    }
+    return waitFor(discovery.promise, signal);
+  };
   let resolvedKey: string | undefined;
   let catalogKey: string | undefined;
   let endpoint = config.baseUrl;
@@ -62,10 +104,22 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
   let models: Model<StringAiApi>[] = [];
   let xaiReferenceIds = new Set<string>();
   let hasCatalog = false;
+  let autoConfirm = true;
   let status: Omit<StringAiStatus, 'configured' | 'modelCount'> = {
     unknownCount: 0,
     stale: false,
   };
+  let accountAuthRevoked = false;
+  account.onChange(() => {
+    const revoked = Object.values(account.snapshot()).some((slot) => slot.error === 'auth');
+    if (revoked === accountAuthRevoked) return;
+    accountAuthRevoked = revoked;
+    if (!revoked) return;
+    // 账户401同样撤销当前身份授权，迟到目录响应不得覆盖撤销。
+    generation++; invalidateIdentity(); autoConfirm = false;
+    models = []; xaiReferenceIds.clear(); hasCatalog = false;
+    status = { unknownCount: 0, stale: false, lastError: { code: 'auth', status: 401 } };
+  });
   // 环境凭据由宿主AuthContext解析；不能另读process.env破坏测试/浏览器隔离。
   const nativeAuth = envApiKeyAuth('String AI API Key', ['STRING_AI_API_KEY']);
   const apiKey = {
@@ -86,7 +140,8 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       const result = await nativeAuth.resolve(input);
       if (ticket === authGeneration) {
         if (resolvedKey !== result?.auth.apiKey) {
-          generation++;
+          generation++; invalidateIdentity();
+          if (resolvedKey !== undefined) autoConfirm = false;
           // 身份变化即销毁旧目录，不能切回旧身份后复活先前的授权快照。
           models = [];
           xaiReferenceIds.clear();
@@ -138,10 +193,11 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
     const identity = Object.freeze({
       id: model.id, api: model.api, provider: model.provider, baseUrl: model.baseUrl, type: model.type,
     });
-    const includeEncryptedReasoning = identity.api === 'openai-responses'
-      && model.reasoning && xaiReferenceIds.has(identity.id);
+    const epoch = identityEpoch;
+    const key = options?.apiKey;
     let callbackModel = model;
     const assertIdentity = () => {
+      if (epoch !== identityEpoch || options?.apiKey !== key) throw new Error('String AI 请求身份在发送前改变。');
       for (const current of [model, callbackModel]) {
         if (current.id !== identity.id || current.api !== identity.api
           || current.provider !== identity.provider || current.baseUrl !== identity.baseUrl
@@ -173,7 +229,7 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       maxRetries: 0,
       onPayload: async (payload, requestModel) => {
         // 原生 xAI 适配器按 provider 名补加此字段；保留语义而不伪装 Provider。
-        if (includeEncryptedReasoning) {
+        if (identity.api === 'openai-responses' && model.reasoning && xaiReferenceIds.has(identity.id)) {
           const body = payload as { include?: string[] };
           body.include = [...new Set([...(body.include ?? []), 'reasoning.encrypted_content'])];
         }
@@ -215,78 +271,37 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
       default: throw new Error('String AI 未支持该请求协议。');
     }
   };
-  const provider = createProvider<StringAiApi>({
-    id: 'string-ai',
-    name: 'String AI',
-    baseUrl: config.baseUrl,
-    auth: { apiKey },
-    models: [],
-    api: {
-      stream: (model, context, options) =>
-        lazyStream(model, async () => {
-          assertRequest(model, options);
-          return adapter(model).stream(model, context, requestOptions(model, options));
-        }),
-      streamSimple: (model, context, options) =>
-        lazyStream(model, async () => {
-          assertRequest(model, options);
-          return adapter(model).streamSimple(model, context, requestOptions(model, options));
-        }),
-    },
-  });
-  return {
-    ...provider,
-    validateRequest: assertRequest,
-    account,
-    setAccountEndpoint: (baseUrl) => {
-      const next = baseUrl ? normalizeBaseUrl(baseUrl, config.allowInsecureLocalhost) : undefined;
-      if (next === endpoint) return;
-      generation++; endpoint = next; models = []; xaiReferenceIds.clear(); hasCatalog = false;
-      catalogKey = undefined; catalogEndpoint = undefined; status = { unknownCount: 0, stale: false };
-      account.identify(resolvedKey, endpoint);
-    },
-    onCatalogReady: (listener) => { catalogListeners.add(listener); return () => { catalogListeners.delete(listener); }; },
-    getModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
-    getAllModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
-    filterModels: (items, credential) => (allowed(credential) ? items.filter(knownModel) : []),
-    filterAllModels: (items, credential) =>
-      allowed(credential) ? items.filter(knownModel) : [],
-    getStatus: () => ({
-      configured: Boolean(endpoint && resolvedKey),
-      modelCount: visible() ? models.length : 0,
-      ...((config.useBuiltinModels || config.useBuiltinOpenAIModels)
-        ? {
-            referenceModelCount: visible()
-              ? models.filter(
-                  (model) => !config.models.some((profile) => profile.id === model.id),
-                ).length
-              : 0,
-          }
-        : {}),
-      ...(visible() ? structuredClone(status) : { unknownCount: 0, stale: false }),
-    }),
-    refreshModels: async (context) => {
+  const refreshCatalog = async (context?: RefreshModelsContext): Promise<void> => {
       // 不读取stored，也不提供persist：授权目录仅限本实例内存。
       // 原生publish与本地代次双重检查，覆盖宿主刷新及直接并发调用。
       const ticket = ++generation;
       const publish = async (update: () => void) => {
         let applied = false;
-        const accepted = await context.publish({
-          update: () => {
-            if (ticket !== generation || context.signal.aborted) return;
-            update();
-            applied = true;
-          },
-        });
-        return accepted && applied && ticket === generation && !context.signal.aborted;
+        const commit = () => {
+          if (ticket !== generation || context?.signal.aborted) return;
+          update(); applied = true;
+        };
+        // 自主确认只有本地代次授权；宿主刷新仍必须取得宿主 publish 授权。
+        let accepted: boolean;
+        if (context) {
+          accepted = await context.publish({ update: commit });
+        } else {
+          commit();
+          accepted = true;
+        }
+        return accepted && applied && ticket === generation && !context?.signal.aborted;
       };
-      const key = context.credential?.type === 'api_key' ? context.credential.key : undefined;
-      const requestedUrl = context.baseUrl ?? config.baseUrl;
+      const key = context ? (context.credential?.type === 'api_key' ? context.credential.key : undefined) : resolvedKey;
+      const requestedUrl = context ? context.baseUrl ?? config.baseUrl : endpoint;
       const baseUrl = requestedUrl
         ? normalizeBaseUrl(requestedUrl, config.allowInsecureLocalhost)
         : undefined;
       if (
         !(await publish(() => {
+          if (endpoint !== baseUrl || (key && resolvedKey !== key)) {
+            if (resolvedKey !== undefined) autoConfirm = false;
+            invalidateIdentity();
+          }
           endpoint = baseUrl;
           if (key) {
             authGeneration++;
@@ -304,20 +319,16 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
         }))
       )
         return;
-      if (!context.allowNetwork || !baseUrl || !key) return;
+      if (context?.allowNetwork === false || process.env.PI_OFFLINE !== undefined || !baseUrl || !key) return;
       let catalog: Awaited<ReturnType<typeof discoverModels>>;
       try {
-        catalog = await discoverModels({
-          baseUrl,
-          apiKey: key,
-          signal: context.signal,
-          timeoutMs: config.timeoutMs,
-        });
+        catalog = await discover(key, baseUrl, context?.signal);
       } catch (error) {
         const failure = error instanceof CatalogError ? error : new CatalogError('network');
         await publish(() => {
           const revoked = failure.code === 'auth' || failure.code === 'permission';
           if (revoked) {
+            identityEpoch++; autoConfirm = false;
             if (failure.code === 'auth') account.clear();
             else account.revokePricing();
             models = [];
@@ -421,6 +432,113 @@ export function createStringAiProvider(config: StringAiConfig): StringAiProvider
           try { listener(); } catch { /* UI 订阅失败不改变目录刷新结果。 */ }
         }
       }
+  };
+  const confirmRequest = async (model: Model<Api>, options?: StreamOptions) => {
+    const epoch = identityEpoch;
+    const key = options?.apiKey;
+    const identity = { id: model.id, api: model.api, provider: model.provider, baseUrl: model.baseUrl, type: model.type };
+    const unchanged = () => {
+      if (epoch !== identityEpoch || key !== options?.apiKey || Object.entries(identity).some(([field, value]) => model[field as keyof typeof identity] !== value))
+        throw new Error('String AI 请求身份在目录确认期间改变，请重新发起请求。');
+      if (options?.signal?.aborted) throw new CatalogError('cancelled');
+    };
+    unchanged();
+    // 不用调用者的模型或 Key 修改当前身份；只确认宿主已解析的有效身份。
+    if (!hasCatalog && autoConfirm && !['auth', 'permission'].includes(status.lastError?.code ?? '') && key && key === resolvedKey && endpoint && process.env.PI_OFFLINE === undefined) {
+      if (hostRefresh) await waitFor(hostRefresh, options?.signal);
+      else {
+        if (!confirming) {
+          const pending = refreshCatalog(); confirming = pending;
+          void pending.finally(() => { if (confirming === pending) confirming = undefined; }).catch(() => {});
+        }
+        await waitFor(confirming, options?.signal);
+      }
+    }
+    unchanged(); assertRequest(model, options);
+  };
+  // 本地宿主 await 钩子后可能有调度间隙；按原始 options 对象保存身份断言。
+  const admissions = new WeakMap<StreamOptions, () => void>();
+  const validateRequest = (model: Model<Api>, options?: StreamOptions): void | Promise<void> => {
+    const epoch = identityEpoch;
+    const identity = { id: model.id, api: model.api, provider: model.provider, baseUrl: model.baseUrl, type: model.type };
+    const key = options?.apiKey;
+    if (options) admissions.set(options, () => {
+      if (epoch !== identityEpoch || key !== options.apiKey || Object.entries(identity).some(([field, value]) => model[field as keyof typeof identity] !== value))
+        throw new Error('String AI 请求身份在准入后改变。');
+    });
+    if (hasCatalog || !autoConfirm || !resolvedKey || options?.apiKey !== resolvedKey || !endpoint
+      || process.env.PI_OFFLINE !== undefined || ['auth', 'permission'].includes(status.lastError?.code ?? ''))
+      return assertRequest(model, options);
+    return confirmRequest(model, options);
+  };
+  const provider = createProvider<StringAiApi>({
+    id: 'string-ai',
+    name: 'String AI',
+    baseUrl: config.baseUrl,
+    auth: { apiKey },
+    models: [],
+    api: {
+      stream: (model, context, options) =>
+        lazyStream(model, async () => {
+          if (options) admissions.get(options)?.();
+          const guarded = requestOptions(model, options);
+          await confirmRequest(model, options);
+          return adapter(model).stream(model, context, guarded);
+        }),
+      streamSimple: (model, context, options) =>
+        lazyStream(model, async () => {
+          if (options) admissions.get(options)?.();
+          const guarded = requestOptions(model, options);
+          await confirmRequest(model, options);
+          return adapter(model).streamSimple(model, context, guarded);
+        }),
+    },
+  });
+  return {
+    ...provider,
+    canReuse: (next, fixed, source, identity) => fixed === fixedIdentity && (!fixed || (!!fixedIdentityId && identity === fixedIdentityId))
+      && source === implementation && canonicalConfig(next) === compatibility,
+    validateRequest,
+    account,
+    setAccountEndpoint: (baseUrl) => {
+      const next = baseUrl ? normalizeBaseUrl(baseUrl, config.allowInsecureLocalhost) : undefined;
+      if (next === endpoint) return;
+      generation++; invalidateIdentity(); autoConfirm = false; endpoint = next; models = []; xaiReferenceIds.clear(); hasCatalog = false;
+      catalogKey = undefined; catalogEndpoint = undefined; status = { unknownCount: 0, stale: false };
+      account.identify(resolvedKey, endpoint);
+    },
+    onCatalogReady: (listener) => { catalogListeners.add(listener); return () => { catalogListeners.delete(listener); }; },
+    getModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
+    getAllModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
+    filterModels: (items, credential) => (allowed(credential) ? items.filter(knownModel) : []),
+    filterAllModels: (items, credential) =>
+      allowed(credential) ? items.filter(knownModel) : [],
+    getStatus: () => ({
+      configured: Boolean(endpoint && resolvedKey),
+      modelCount: visible() ? models.length : 0,
+      ...((config.useBuiltinModels || config.useBuiltinOpenAIModels)
+        ? {
+            referenceModelCount: visible()
+              ? models.filter(
+                  (model) => !config.models.some((profile) => profile.id === model.id),
+                ).length
+              : 0,
+          }
+        : {}),
+      ...(visible() ? structuredClone(status) : { unknownCount: 0, stale: false }),
+    }),
+    refreshModels: (context) => {
+      const pending = refreshCatalog(context); hostRefresh = pending;
+      void pending.finally(() => { if (hostRefresh === pending) hostRefresh = undefined; }).catch(() => {});
+      return pending;
     },
   };
+}
+
+/** 每次读取公开的原生注册入口；不把组合 Provider 强转，也不回退已替换实例。 */
+export function currentStringAiProvider(registry: { getRegisteredNativeProvider?(id: string): Provider | undefined }): StringAiProvider | undefined {
+  const current = registry.getRegisteredNativeProvider?.('string-ai') as Partial<StringAiProvider> | undefined;
+  return current?.id === 'string-ai' && typeof current.getStatus === 'function'
+    && typeof current.setAccountEndpoint === 'function' && typeof current.onCatalogReady === 'function'
+    && current.account !== undefined ? current as StringAiProvider : undefined;
 }

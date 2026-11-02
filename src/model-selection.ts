@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { Api, Model } from '@earendil-works/pi-ai';
-import type { StringAiProvider } from './provider.js';
+import { currentStringAiProvider, type StringAiProvider } from './provider.js';
 
 const nativeSelection = '输入 /model，高亮目标模型：Ctrl+S 保存默认，Enter 只切换当前会话，Esc 取消。';
 
@@ -16,7 +16,9 @@ function availableCount(ctx: ExtensionContext, provider: StringAiProvider): numb
 }
 
 /** 只提供原生入口说明；Pi 1.4.0 不提供条件式切模/默认写入的原子接口。 */
-function showGuidance(ctx: ExtensionContext, provider: StringAiProvider): void {
+function showGuidance(ctx: ExtensionContext): void {
+  const provider = currentStringAiProvider(ctx.modelRegistry);
+  if (!provider) { ctx.ui.notify('String AI：当前原生 Provider 未注册，请重新加载插件。', 'warning'); return; }
   if (!ctx.hasUI || ctx.mode !== 'tui') {
     ctx.ui.notify('String AI：交互界面用 /model；命令行用 --provider string-ai --model <精确模型ID>。', 'info');
     return;
@@ -42,7 +44,8 @@ function showGuidance(ctx: ExtensionContext, provider: StringAiProvider): void {
 }
 
 /** 等宿主快照就绪后提示一次；只读、有界等待，不消费未就绪的提示机会。 */
-export function registerModelSelection(pi: ExtensionAPI, provider: StringAiProvider): void {
+export function registerModelSelection(pi: ExtensionAPI, _provider?: StringAiProvider): void {
+  let unsubscribe: (() => void) | undefined;
   let currentContext: ExtensionContext | undefined;
   let lifecycle = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,13 +64,15 @@ export function registerModelSelection(pi: ExtensionAPI, provider: StringAiProvi
       try {
         if (started !== lifecycle || ctx !== currentContext || ctx.sessionManager.getSessionId() !== sessionId
           || prompted.has(sessionId) || hasSelectedModel(ctx.model)) return;
-        const status = provider.getStatus();
+        const current = currentStringAiProvider(ctx.modelRegistry);
+        if (!current) return;
+        const status = current.getStatus();
         if (!status.configured || status.checkedAt === undefined || status.lastError || status.stale || status.modelCount === 0) return;
-        if (!ctx.isIdle() || ctx.hasPendingMessages() || availableCount(ctx, provider) === 0) {
+        if (!ctx.isIdle() || ctx.hasPendingMessages() || availableCount(ctx, current) === 0) {
           if (retries-- > 0) { timer = setTimeout(check, 100); timer.unref?.(); }
           return;
         }
-        showGuidance(ctx, provider);
+        showGuidance(ctx);
         prompted.add(sessionId);
       } catch { /* 过期上下文或已关闭 UI 不写入；显式命令仍可重试。 */ }
     };
@@ -77,11 +82,14 @@ export function registerModelSelection(pi: ExtensionAPI, provider: StringAiProvi
   pi.registerCommand('string-ai-model', {
     description: '查看可用模型与原生选模/保存默认的操作提示，不切模、不写设置',
     handler: async (_args, ctx) => {
-      try { showGuidance(ctx, provider); }
+      try { showGuidance(ctx); }
       catch { ctx.ui.notify('String AI：暂时无法读取模型状态，请稍后重试。', 'error'); }
     },
   });
-  provider.onCatalogReady(schedule);
-  pi.on('session_start', (_event, ctx) => { lifecycle++; currentContext = ctx; schedule(); });
-  pi.on('session_shutdown', () => { lifecycle++; currentContext = undefined; cancelTimer(); });
+  pi.on('session_start', (_event, ctx) => {
+    unsubscribe?.(); lifecycle++; currentContext = ctx;
+    unsubscribe = currentStringAiProvider(ctx.modelRegistry)?.onCatalogReady(schedule);
+    schedule();
+  });
+  pi.on('session_shutdown', () => { unsubscribe?.(); unsubscribe = undefined; lifecycle++; currentContext = undefined; cancelTimer(); });
 }

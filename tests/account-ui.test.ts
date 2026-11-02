@@ -15,7 +15,7 @@ async function harness(mode = 'tui', endpoint = 'https://example.invalid/proxy/v
   let quoteTime = observed_at; let conditions = ['standard_tier'];
   const provider = createStringAiProvider(config(endpoint));
   const pi = { on: (e: string, h: Function) => { events.set(e, h); }, registerCommand: (n: string, h: any) => commands.set(n, h) } as unknown as ExtensionAPI;
-  const ctx = { mode, hasUI: mode === 'tui', modelRegistry: {
+  const ctx = { mode, hasUI: mode === 'tui', modelRegistry: { getRegisteredNativeProvider: () => provider,
     getProviderAuthStatus: () => ({ configured }), getProvider: () => ({ baseUrl: endpoint }),
     getProviderAuth: async () => { if (authFailure) throw new Error('fixture-sensitive-error'); const result = await provider.auth.apiKey!.resolve({ credential: key ? { type: 'api_key', key } : undefined,
       ctx: { env: async () => undefined, fileExists: async () => false }, signal: new AbortController().signal }); await authGate; return result; },
@@ -102,7 +102,7 @@ test('无baseUrl首次认证解析失败后移除配置清除旧解析错误', a
   const commands = new Map<string, any>(); const notices: string[] = [];
   let configured = true; let authCalls = 0; let requests = 0;
   const pi = { on() {}, registerCommand: (name: string, command: any) => commands.set(name, command) } as unknown as ExtensionAPI;
-  const ctx = { mode: 'rpc', hasUI: false, modelRegistry: {
+  const ctx = { mode: 'rpc', hasUI: false, modelRegistry: { getRegisteredNativeProvider: () => provider,
     getProviderAuthStatus: () => ({ configured }), getProvider: () => provider,
     getProviderAuth: async () => { authCalls++; throw new Error('fixture-sensitive-error'); },
   }, ui: { notify: (text: string) => notices.push(text) } } as unknown as ExtensionContext;
@@ -182,15 +182,17 @@ test('账户状态变化不得调用宿主registry刷新', async () => {
   } finally { if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
 });
 
-test('会话shutdown销毁内存快照及价格标签而非仅隐藏状态栏', async () => {
+test('会话shutdown仅解绑UI，不销毁共享实例快照及价格标签', async () => {
   const old = process.env.PI_OFFLINE; delete process.env.PI_OFFLINE;
   const h = await harness();
   try {
     await h.events.get('session_start')!({}, h.ctx); await flush();
     assert.equal(h.provider.account.snapshot().balance.value?.balance, -5);
     await h.events.get('session_shutdown')!({}, h.ctx);
-    assert.equal(h.provider.account.snapshot().balance.value, undefined);
-    assert.equal(h.provider.account.snapshot().pricing.value, undefined);
+    assert.equal(h.provider.account.snapshot().balance.value?.balance, -5);
+    assert.ok(h.provider.account.snapshot().pricing.value);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.status.at(-1), undefined);
   } finally { if (old === undefined) delete process.env.PI_OFFLINE; else process.env.PI_OFFLINE = old; }
 });
 

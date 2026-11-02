@@ -58,6 +58,8 @@ try {
   const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsStore: new InMemoryModelsStore(), modelsPath: null, allowModelNetwork: false });
   runtime.registerNativeProvider(f.provider);
   await runtime.setRuntimeApiKey('string-ai', 'fixture-account-permission-key');
+  // 本阶段显式联网到已授权回环；PI_OFFLINE 存在时插件现在严格禁止目录GET。
+  delete process.env.PI_OFFLINE;
   await runtime.refresh({ providers: ['string-ai'], allowNetwork: true });
   const pi = { on: (name: string, handler: Function) => events.set(name, handler),
     registerCommand: (name: string, command: any) => commands.set(name, command) } as unknown as ExtensionAPI;

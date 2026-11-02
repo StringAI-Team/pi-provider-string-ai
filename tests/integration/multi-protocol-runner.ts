@@ -26,7 +26,10 @@ try {
   assert.match(created.modelFallbackMessage!, /No models available/);
   await session.bindExtensions({});
   await runtime.login('string-ai', 'api_key', { prompt: async () => multiKey, notify: () => {} });
+  // 本阶段显式联网到已授权回环；PI_OFFLINE 存在时插件现在严格禁止目录GET。
+  delete process.env.PI_OFFLINE;
   const refresh = await runtime.refresh({ providers: ['string-ai'], allowNetwork: true, force: true });
+  process.env.PI_OFFLINE = '1';
   assert.equal(refresh.errors.size, 0);
   const models = runtime.getAvailableSnapshot().filter((m) => m.provider === 'string-ai');
   assert.equal(models.length, 1); assert.equal(models[0].api, api);

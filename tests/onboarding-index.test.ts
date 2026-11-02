@@ -31,6 +31,7 @@ test('R03 刷新成功只指向原生选模保存，不承诺插件代办', asyn
   await withExtension(async ({ command, notices, registry, setStatus }) => {
     registry.getProviderAuthStatus = () => ({ configured: true });
     setStatus({ ...emptyStatus, configured: true, modelCount: 2, checkedAt: 1 });
+    registry.getAvailable = () => [{ provider: 'string-ai' }, { provider: 'string-ai' }];
     await command('string-ai-refresh');
     const message = notices.at(-1)!.message;
     assert.match(message, /Ctrl\+S/);
@@ -120,14 +121,14 @@ test('R01 成功空目录不得误报可用，缺档案与无目录分开说明'
     let calls = 0;
     registry.refresh = async (options) => {
       calls++;
-      assert.deepEqual(options, { providers: ['string-ai'], allowNetwork: true, force: true });
+      assert.deepEqual(options, { force: true });
       return { aborted: false, errors: new Map() };
     };
-    setStatus({ ...emptyStatus, configured: true });
+    setStatus({ ...emptyStatus, configured: true, checkedAt: 1 });
     await command('string-ai-refresh');
     assert.match(notices.at(-1)!.message, /没有可用模型.*分组/);
     assert.equal(notices.at(-1)!.level, 'warning');
-    setStatus({ ...emptyStatus, configured: true, unknownCount: 2 });
+    setStatus({ ...emptyStatus, configured: true, unknownCount: 2, checkedAt: 1 });
     await command('string-ai-refresh');
     assert.match(notices.at(-1)!.message, /2.*缺少能力档案/);
     assert.equal(notices.at(-1)!.level, 'warning');
@@ -215,18 +216,21 @@ async function withExtension(run: (fixture: {
   const providers: StringAiProvider[] = [];
   const commands = new Map<string, Command>();
   const notices: { message: string; level: string | undefined }[] = [];
-  const registry = {
+  const registry = { getRegisteredNativeProvider: () => providers[0],
     getProviderAuthStatus: (_id: string) => ({ configured: false }),
     getAvailable: (): { provider: string }[] => [],
     refresh: async (_options: unknown) => ({ aborted: false, errors: new Map<string, Error>() }),
   };
   try {
     const { default: extension } = await import('../src/index.js');
+    const starts: Function[] = [];
     extension({
-      on: () => () => {},
+      on: (name: string, fn: Function) => { if (name === 'session_start') starts.push(fn); },
       registerProvider: (provider: StringAiProvider) => providers.push(provider),
       registerCommand: (name: string, command: Command) => commands.set(name, command),
     } as unknown as ExtensionAPI);
+    assert.equal(providers.length, 0);
+    for (const start of starts) await start({}, { mode: 'rpc', hasUI: false, modelRegistry: registry });
     assert.equal(providers.length, 1);
     assert.equal(providers[0].id, 'string-ai');
     const ctx = { modelRegistry: registry, ui: {

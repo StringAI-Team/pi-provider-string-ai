@@ -18,6 +18,14 @@ try {
     profiles.models.push({ ...profiles.models[0], id: 'fixture-second', name: '第二个测试模型' });
     server.state.data.push({ id: 'fixture-second' });
   }
+  // 在线目录阶段允许真实账户钩子执行；元数据只返回明确404，不伪装目录。
+  server.state.handler = (req, res) => {
+    assert.equal(req.method, 'GET');
+    if (req.url === '/v1/models') { res.end(JSON.stringify({ data: server.state.data })); return; }
+    assert.ok(['/v1/sub2api/balance', '/v1/sub2api/billing', `/v1/sub2api/pricing?${new URLSearchParams(server.state.data.map((m) => ['model', m.id])).toString()}`].includes(req.url!), req.url);
+    res.writeHead(404); res.end('{}');
+  };
+  const catalogRequests = () => server.requests.filter((r) => r.url === '/v1/models');
   writeFileSync(join(input.agentDir, 'string-ai.json'), JSON.stringify(profiles));
   const sdk = await import('@earendil-works/pi-coding-agent');
   const { createAgentSessionServices, createAgentSession, SessionManager, SettingsManager } = sdk;
@@ -43,6 +51,8 @@ try {
   } as unknown as ExtensionUIContext;
   await session.bindExtensions({ mode: 'tui', uiContext: ui });
   await runtime.login('string-ai', 'api_key', { prompt: async () => 'fixture-not-real', notify: () => {} });
+  // 只在在线目录阶段解除进程离线门，回环护栏仍有效。
+  delete process.env.PI_OFFLINE;
   const hostErrors: string[] = [];
   if (input.multiple) {
     // 另一个已认证 Provider 挂起全量刷新，复现本 Provider 先发布、宿主快照未就绪。
@@ -55,11 +65,11 @@ try {
     runtime.registerNativeProvider({ ...slow, refreshModels: async (ctx) => { if (ctx.allowNetwork) await gate; } });
     await runtime.login('slow-fixture', 'api_key', { prompt: async () => 'fixture-slow', notify: () => {} });
     const refresh = runtime.refresh({ allowNetwork: true, force: true });
-    for (let i = 0; i < 100 && server.requests.length === 0; i++) await wait(10);
-    assert.equal(server.requests.length, 1);
+    for (let i = 0; i < 100 && catalogRequests().length === 0; i++) await wait(10);
+    assert.equal(catalogRequests().length, 1);
     await wait(250);
     assert.equal(runtime.getAvailableSnapshot().filter((m) => m.provider === 'string-ai').length, 0);
-    assert.equal(notices.length, 0, '快照未就绪前不误报无模型');
+    assert.equal(notices.filter((text) => !text.includes('价卡')).length, 0, '快照未就绪前不误报无模型');
     releaseSlow!();
     const result = await refresh; assert.equal(result.errors.size, 0);
   } else {
@@ -84,8 +94,8 @@ try {
   assert.equal(session.model, beforeModel, '插件不在背景改模型');
   assert.equal(readFileSync(settingsPath, 'utf8'), originalSettings, '插件不写默认设置');
   assert.equal(settingsManager.getDefaultProvider(), undefined);
-  assert.equal(server.requests.length, 1);
-  assert.ok(server.requests.every((req) => req.url === '/v1/models'));
+  assert.equal(catalogRequests().length, 1);
+  assert.equal(server.requests.filter((req) => req.url !== '/v1/models').length, 3, '在线账户只执行一轮明确元数据GET');
   assert.deepEqual(blockedConnections, []);
   assert.equal(existsSync(join(input.cwd, '.pi', 'settings.json')), false);
   console.log(JSON.stringify({ success: true, scenario: input.multiple ? 'real all-provider refresh with slow provider' : 'real completeProviderAuthentication with renderer facade',

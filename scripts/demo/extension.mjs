@@ -10,7 +10,17 @@ export default function demoExtension(pi) {
   pi.on('session_start', async (_event, ctx) => {
     ctx.ui.setStatus('local-demo', banner);
     ctx.ui.setWidget('local-demo', [banner, '输入 /demo-run 开始实际工具演示；/demo-help 帮助', `成果：${work}`]);
-    const refreshed = await ctx.modelRegistry.refresh({ providers: ['string-ai'], allowNetwork: true, force: true });
+    // 宿主已在 PI_OFFLINE 下初始化；仅此显式回环目录刷新临时在线。
+    // 预加载的单端口网络护栏仍有效，不放宽 Provider 的离线政策。
+    const offline = process.env.PI_OFFLINE;
+    let refreshed;
+    try {
+      delete process.env.PI_OFFLINE;
+      refreshed = await ctx.modelRegistry.refresh({ providers: ['string-ai'], allowNetwork: true, force: true });
+    } finally {
+      if (offline === undefined) delete process.env.PI_OFFLINE;
+      else process.env.PI_OFFLINE = offline;
+    }
     if (refreshed.aborted || refreshed.errors.has('string-ai')) throw new Error('本地模拟目录初始化失败');
     const model = ctx.modelRegistry.find('string-ai', fixtureProfile.id);
     if (!model || !await pi.setModel(model)) throw new Error('本地模拟模型选择失败');

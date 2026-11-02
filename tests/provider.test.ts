@@ -198,36 +198,24 @@ test('原生publish拒绝提交不能改变目录', async () => {
   }
 });
 
-test('直接并发刷新后发先完成时晚到结果不得覆盖', async () => {
+test('同身份并发共享目录GET但仅最新宿主发布可提交', async () => {
   const f = await fixture();
   try {
-    await f.setKey('fixture-key-a');
-    await f.models.getAuth('string-ai');
-    let firstResponse: import('node:http').ServerResponse | undefined;
-    let started!: () => void;
-    const firstStarted = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    f.state.handler = (_req, res) => {
-      if (!firstResponse) {
-        firstResponse = res;
-        started();
-      } else {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ data: [] }));
-      }
-    };
-    const first = f.provider.refreshModels!(refreshContext().context);
-    await firstStarted;
-    await f.provider.refreshModels!(refreshContext().context);
-    firstResponse!.writeHead(200, { 'content-type': 'application/json' });
-    firstResponse!.end(JSON.stringify({ data: [{ id: profile.id }] }));
-    await first;
-    assert.deepEqual(f.provider.getModels(), []);
-    assert.equal(f.provider.getStatus().modelCount, 0);
-  } finally {
-    await f.close();
-  }
+    await f.setKey('fixture-key-a'); await f.models.getAuth('string-ai');
+    let received!: () => void; const ready = new Promise<void>((resolve) => { received = resolve; });
+    let response!: import('node:http').ServerResponse;
+    f.state.handler = (_req, res) => { response = res; received(); };
+    const first = f.provider.refreshModels!(refreshContext().context); await ready;
+    let publications = 0;
+    const second = f.provider.refreshModels!(refreshContext('fixture-key-a', { publish: async (publication) => {
+      publications++; if (publications > 1) return false; publication.update?.(); return true;
+    } }).context);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    response.end(JSON.stringify({ data: [{ id: profile.id }] }));
+    await Promise.all([first, second]);
+    assert.equal(f.requests.length, 1); assert.equal(publications, 2);
+    assert.deepEqual(f.provider.getModels(), []); assert.equal(f.provider.getStatus().modelCount, 0);
+  } finally { await f.close(); }
 });
 
 test('旧Key晚到成功不能在切回账号时复活未提交目录', async () => {
@@ -244,7 +232,7 @@ test('旧Key晚到成功不能在切回账号时复活未提交目录', async ()
       response = res;
       started();
     };
-    const first = f.provider.refreshModels!(refreshContext().context);
+    const first = assert.rejects(f.provider.refreshModels!(refreshContext().context), { code: 'cancelled' });
     await ready;
     await f.setKey('fixture-key-b');
     await f.models.getAvailable();

@@ -1,7 +1,7 @@
-import { getAgentDir, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { getAgentDir, type ExtensionAPI, type ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { CatalogError } from './catalog.js';
 import { loadConfig, type StringAiConfig } from './config.js';
-import { createStringAiProvider } from './provider.js';
+import { createStringAiProvider, currentStringAiProvider } from './provider.js';
 import { registerModelSelection } from './model-selection.js';
 import { registerAccountUI } from './account-ui.js';
 
@@ -39,20 +39,47 @@ function refreshErrorDescription(error: unknown): string {
 
 /** 认证与模型刷新交给宿主，加载插件时不自行联网。 */
 export default function stringAiExtension(pi: ExtensionAPI): void {
-  // EventBus.emit is synchronous; the trusted launcher listener must assign before returning.
-  // Ordinary Pi has no listener and retains the existing on-disk configuration path.
-  const request: { config?: StringAiConfig } = {};
+  // 事件同步发送；可信启动器必须在返回前填入配置。
+  // 普通 Pi 没有监听器时继续读取本地配置。
+  const request: { config?: StringAiConfig; identity?: string; runtime?: Pick<ModelRuntime, 'getRegisteredNativeProvider' | 'registerNativeProvider'> } = {};
   pi.events?.emit('string-ai:launcher-config', request);
   const config = request.config ?? loadConfig(getAgentDir());
-  const provider = createStringAiProvider(config);
-  if (request.config && provider.auth.apiKey) {
-    provider.auth.apiKey.login = async () => {
-      throw new Error('当前 String 窗口身份已固定；请用 /select-key 打开新窗口。');
-    };
+  const fixedIdentity = request.config !== undefined;
+  const create = () => {
+    const provider = createStringAiProvider(config, fixedIdentity, request.identity);
+    if (fixedIdentity && provider.auth.apiKey) {
+      provider.auth.apiKey.login = async () => {
+        throw new Error('当前 String 窗口身份已固定；请用 /select-key 打开新窗口。');
+      };
+    }
+    return provider;
+  };
+  // 专属启动器拥有独立 runtime，并在初次选模前显式预热；保留其公开握手。
+  // 普通多会话 factory 没有 registry，不能先注册再检查（注册已覆盖共享实例）。
+  const ensure = (registry: Pick<ModelRuntime, 'getRegisteredNativeProvider'>, register: (provider: ReturnType<typeof create>) => void) => {
+    const current = registry.getRegisteredNativeProvider('string-ai');
+    if (current) {
+      const active = currentStringAiProvider(registry);
+      if (!active?.canReuse?.(config, fixedIdentity, createStringAiProvider.toString(), request.identity))
+        throw new Error('String AI：共享 Provider 配置、身份模式或实现冲突，未覆盖现有实例；请使用独立运行时。');
+      return;
+    }
+    // 查询与注册之间没有 await；同 runtime 的并发 session_start 只能创建一次。
+    register(create());
+  };
+  if (fixedIdentity && request.runtime && request.identity) {
+    const runtime = request.runtime;
+    ensure(runtime, (provider) => runtime.registerNativeProvider(provider));
   }
-  pi.registerProvider(provider);
-  registerModelSelection(pi, provider);
-  const accountUI = registerAccountUI(pi, provider);
+  pi.on('session_start', (_event, ctx) => {
+    try { ensure(ctx.modelRegistry, (provider) => pi.registerProvider(provider)); }
+    catch (error) {
+      ctx.ui.notify('String AI：共享 Provider 配置、身份模式或实现冲突，未覆盖现有实例；请使用独立运行时。', 'error');
+      throw error;
+    }
+  });
+  registerModelSelection(pi);
+  const accountUI = registerAccountUI(pi);
   pi.registerCommand('string-ai-help', {
     description: '查看 String AI 接入帮助，不发送网络请求',
     handler: async (_args, ctx) => {
@@ -66,10 +93,12 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
     },
   });
   pi.registerCommand('string-ai-refresh', {
-    description: '刷新 String AI 目录、余额、Key 倍率与估算价卡，不发送推理请求',
+    description: '通过宿主全量刷新模型目录并查询 String AI 账户；不发送推理请求',
     handler: async (_args, ctx) => {
+      const active = currentStringAiProvider(ctx.modelRegistry);
+      if (!active) { ctx.ui.notify('String AI：当前原生 Provider 未注册，请重新加载插件。', 'warning'); return; }
       // 与 Pi 的 modelNetworkEnabled 一致：变量存在即离线，包括空字符串。
-      if (!config.baseUrl || process.env.PI_OFFLINE !== undefined) {
+      if (!active.baseUrl || process.env.PI_OFFLINE !== undefined) {
         ctx.ui.notify('String AI：未配置端点或处于离线模式，未发送请求。', 'warning');
         return;
       }
@@ -78,7 +107,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
           ctx.ui.notify('String AI：尚未配置认证，请先使用 /login string-ai。', 'warning');
           return;
         }
-        const result = await ctx.modelRegistry.refresh({ providers: ['string-ai'], allowNetwork: true, force: true })
+        const result = await ctx.modelRegistry.refresh({ force: true })
           .finally(() => accountUI.refresh(ctx, true));
         if (result.aborted) {
           ctx.ui.notify('String AI：刷新已取消。', 'warning');
@@ -88,7 +117,13 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
           ctx.ui.notify(`String AI：${refreshErrorDescription(result.errors.get('string-ai'))}`, 'warning');
           return;
         }
-        const status = provider.getStatus();
+        if (currentStringAiProvider(ctx.modelRegistry) !== active) { ctx.ui.notify('String AI：刷新期间实例已替换，请重新查看状态。', 'warning'); return; }
+        const status = active.getStatus();
+        const available = ctx.modelRegistry.getAvailable().filter((model) => model.provider === 'string-ai');
+        if (status.checkedAt === undefined || (status.modelCount > 0 && available.length === 0)) {
+          ctx.ui.notify('String AI：目录尚未发布到宿主可用快照，请稍后重新查看或刷新；未确认刷新成功。', 'warning');
+          return;
+        }
         if (status.modelCount === 0) {
           ctx.ui.notify(status.unknownCount > 0
             ? `String AI：${status.unknownCount} 个目录模型缺少能力档案，当前没有可用模型。请检查 useBuiltinModels，或补充含 api 的有来源档案。`
@@ -104,7 +139,9 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
   pi.registerCommand('string-ai-status', {
     description: '查看 String AI 配置状态，不发送网络请求',
     handler: async (_args, ctx) => {
-      const status = provider.getStatus() as ReturnType<typeof provider.getStatus> & { referenceModelCount?: number };
+      const active = currentStringAiProvider(ctx.modelRegistry);
+      if (!active) { ctx.ui.notify('String AI：当前原生 Provider 未注册，请重新加载插件。', 'warning'); return; }
+      const status = active.getStatus();
       const referenceCount = status.referenceModelCount ?? 0;
       const configured = ctx.modelRegistry.getProviderAuthStatus('string-ai').configured;
       const authentication = !configured ? '认证未配置' : status.configured ? '认证已解析（不代表服务端验证成功）' : '认证已配置，尚未解析';
@@ -115,7 +152,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
         : status.unknownCount > 0 ? '目录已返回但没有匹配档案；检查 useBuiltinModels 或补充含 api 的明确模型档案，不必反复登录。'
         : '当前目录为空，请检查 Key 分组的模型权限。';
       ctx.ui.notify(
-        `String AI：端点${config.baseUrl ? '已配置' : '未配置'}；${authentication}；可用模型 ${available.length}；目录模型 ${status.modelCount}；未知模型 ${status.unknownCount}；Pi参考模板 ${referenceCount}。${referenceCount > 0 ? 'Pi上游参考能力/估算费用，非String分组实际账单。' : ''}${status.stale ? '目录陈旧，请用 /string-ai-refresh 重新确认。' : ''}${status.lastError ? `最近目录错误：${catalogErrorDescription(status.lastError.code)}` : ''}${catalogHint}认证使用 /login string-ai，配置修改后使用 /reload。`,
+        `String AI：端点${active.baseUrl ? '已配置' : '未配置'}；${authentication}；可用模型 ${available.length}；目录模型 ${status.modelCount}；未知模型 ${status.unknownCount}；Pi参考模板 ${referenceCount}。${referenceCount > 0 ? 'Pi上游参考能力/估算费用，非String分组实际账单。' : ''}${status.stale ? '目录陈旧，请用 /string-ai-refresh 重新确认。' : ''}${status.lastError ? `最近目录错误：${catalogErrorDescription(status.lastError.code)}` : ''}${catalogHint}认证使用 /login string-ai，配置修改后使用 /reload。`,
       status.stale || status.lastError || (status.checkedAt !== undefined && available.length === 0 && status.modelCount === 0) ? 'warning' : 'info',
       );
     },

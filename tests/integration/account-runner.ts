@@ -38,19 +38,27 @@ try {
   };
   writeFileSync(join(input.agentDir, 'string-ai.json'), JSON.stringify(config(base)));
   const sdk = await import('@earendil-works/pi-coding-agent');
+  // runtime 在构建时捕获网络策略；只允许显式在线阶段访问受护栏保护的回环目录。
+  delete process.env.PI_OFFLINE;
+  const runtime = await sdk.ModelRuntime.create({ authPath: join(input.agentDir, 'auth.json'),
+    modelsPath: join(input.agentDir, 'models.json'), catalogBaseUrl: base, allowModelNetwork: false });
+  process.env.PI_OFFLINE = '1';
   const settings = sdk.SettingsManager.inMemory({ enableInstallTelemetry: false, enableAnalytics: false, cacheWarming: 'off', retry: { enabled: false } });
-  const services = await sdk.createAgentSessionServices({ cwd: input.cwd, agentDir: input.agentDir, settingsManager: settings,
+  const services = await sdk.createAgentSessionServices({ cwd: input.cwd, agentDir: input.agentDir, settingsManager: settings, modelRuntime: runtime,
     resourceLoaderOptions: { additionalExtensionPaths: [input.packageRoot], noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true } });
   assert.deepEqual(services.diagnostics, []); assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
-  const runtime = services.modelRuntime;
-  const nativeProvider = runtime.getRegisteredNativeProvider('string-ai') as any;
+  assert.equal(services.modelRuntime, runtime);
   const created = await sdk.createAgentSession({ cwd: input.cwd, agentDir: input.agentDir, modelRuntime: runtime, resourceLoader: services.resourceLoader,
     settingsManager: settings, tools: [], sessionManager: sdk.SessionManager.inMemory(input.cwd) });
   session = created.session;
   const ui = { notify: (text: string) => notices.push(text), setStatus: (_key: string, text?: string) => statuses.push(text) } as unknown as ExtensionUIContext;
   await session.bindExtensions({ mode: 'tui', uiContext: ui });
+  const nativeProvider = runtime.getRegisteredNativeProvider('string-ai') as import('../../src/provider.js').StringAiProvider;
+  assert.ok(nativeProvider, '真实 session_start 后必须注册原生 Provider');
   assert.equal(f.requests.length, 0, 'load/unauthed/offline cannot request');
   await runtime.login('string-ai', 'api_key', { prompt: async () => 'fixture-account-key', notify() {} });
+  // 本阶段显式联网到已授权回环；PI_OFFLINE 存在时插件现在严格禁止目录GET。
+  delete process.env.PI_OFFLINE;
   await runtime.refresh({ providers: ['string-ai'], allowNetwork: true, force: true });
   const before = runtime.getAvailableSnapshot().find((m) => m.provider === 'string-ai')!;
   assert.ok(before);
@@ -106,7 +114,7 @@ try {
     const rendered = lines.join('\n');
     const content = rendered.replace(/\s/g, '');
     for (const text of ['fixture-model', 'String积分', 'Key0.75×', '模型1.5×', '积分/百万token', 'in7', 'out9',
-      'cacheR/W?/1', 'standard', '短上下文', '默认reasoning', '2026-10-26 11:04:05']) assert.ok(content.includes(text), `${width}列缺少可读字段：${text}\n${rendered}`);
+      'cacheR/W?/1', 'standard', '短上下文', '默认reasoning', '2026-10-26 11:04:05']) assert.ok(content.includes(text.replace(/\s/g, '')), `${width}列缺少可读字段：${text}\n${rendered}`);
     assert.doesNotMatch(content, /USD|\$|美元/, `${width}列不得把原始积分写成美元`);
     assert.ok(lines.every((line: string) => visibleWidth(line) <= width), `${width}列不得横向溢出`);
     writeFileSync(join(input.root, `model-selector-${width}.txt`), rendered);

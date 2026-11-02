@@ -83,6 +83,8 @@ try {
   const ui = { notify: (text: string) => notices.push(text), setStatus: (_key: string, text?: string) => statuses.push(text) } as unknown as ExtensionUIContext;
   await session.bindExtensions({ mode: 'tui', uiContext: ui });
   await runtime.login('string-ai', 'api_key', { prompt: async () => 'fixture-account-key', notify() {} });
+  // 本阶段显式联网到已授权回环；PI_OFFLINE 存在时插件现在严格禁止目录GET。
+  delete process.env.PI_OFFLINE;
   await runtime.refresh({ allowNetwork: true, force: true });
   const selected = runtime.getAvailableSnapshot().find((model) => model.provider === 'string-ai')!;
   assert.ok(selected); await session.setModel(selected);

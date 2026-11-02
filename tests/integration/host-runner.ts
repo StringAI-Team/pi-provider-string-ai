@@ -40,7 +40,11 @@ try {
   assert.deepEqual(services.resourceLoader.getExtensions().errors, []);
   assert.equal(services.resourceLoader.getExtensions().extensions.length, 1);
   const runtime = services.modelRuntime;
-  assert.ok(runtime.getProvider('string-ai'), 'manifest default extension must register native provider');
+  assert.equal(runtime.getRegisteredNativeProvider('string-ai'), undefined, 'factory 阶段不得提前注册共享 Provider');
+  const bootstrap = await createAgentSession({ cwd: input.cwd, agentDir: input.agentDir, modelRuntime: runtime,
+    resourceLoader: services.resourceLoader, settingsManager, tools: [], sessionManager: SessionManager.inMemory(input.cwd) });
+  try { await bootstrap.session.bindExtensions({}); } finally { bootstrap.session.dispose(); }
+  assert.ok(runtime.getProvider('string-ai'), 'manifest session_start must register native provider');
   assert.equal(server.actions.length, 0, 'startup/registration must remain offline');
   let loginPrompts = 0;
   if (input.authMode === 'login') {
@@ -55,7 +59,10 @@ try {
     assert.equal(loginPrompts, 1);
   }
   assert.equal(server.actions.length, 0, 'native login synchronizes offline; discovery requires explicit refresh');
+  // 本阶段显式联网到已授权回环；PI_OFFLINE 存在时插件现在严格禁止目录GET。
+  delete process.env.PI_OFFLINE;
   const refreshed = await runtime.refresh({ providers: ['string-ai'], allowNetwork: true, force: true });
+  process.env.PI_OFFLINE = '1';
   assert.equal(refreshed.aborted, false);
   assert.equal(refreshed.errors.size, 0, JSON.stringify([...refreshed.errors]));
   assert.deepEqual(server.actions.map(({ method, path }) => ({ method, path })), [{ method: 'GET', path: '/v1/models' }]);

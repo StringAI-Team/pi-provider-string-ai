@@ -17,14 +17,17 @@ test('入口仅注册String AI且无配置时不联网或修改其他凭据', as
   process.env.PI_CODING_AGENT_DIR = agentDir;
   const registered: Provider[] = [];
   const commands = new Map<string, unknown>();
+  const starts: Function[] = [];
   const pi = {
-    on: () => () => {},
+    on: (name: string, fn: Function) => { if (name === 'session_start') starts.push(fn); },
     registerProvider: (provider: Provider) => registered.push(provider),
     registerCommand: (name: string, command: unknown) => commands.set(name, command),
   } as unknown as ExtensionAPI;
   try {
     const { default: extension } = await import('../src/index.js');
     await extension(pi);
+    assert.equal(registered.length, 0);
+    for (const start of starts) await start({}, { mode: 'rpc', hasUI: false, modelRegistry: { getRegisteredNativeProvider: () => registered.at(-1) } });
     assert.equal(registered.length, 1);
     assert.equal(registered[0].id, 'string-ai');
     assert.deepEqual(registered[0].getModels(), []);
@@ -33,7 +36,7 @@ test('入口仅注册String AI且无配置时不联网或修改其他凭据', as
     assert.ok(status, '应注册只读状态命令');
     const notices: string[] = [];
     await status.handler('fixture-secret-must-not-echo', {
-      modelRegistry: { getAvailable: () => [], getProviderAuthStatus: () => ({ configured: false }) },
+      modelRegistry: { getRegisteredNativeProvider: () => registered.at(-1), getAvailable: () => [], getProviderAuthStatus: () => ({ configured: false }) },
       ui: { notify: (message: string) => notices.push(message) },
     });
     assert.equal(notices.length, 1);
@@ -44,8 +47,8 @@ test('入口仅注册String AI且无配置时不联网或修改其他凭据', as
     const calls: unknown[] = [];
     let configured = false;
     const ctx = {
-      modelRegistry: {
-        getProviderAuthStatus: () => ({ configured }),
+      modelRegistry: { getRegisteredNativeProvider: () => registered.at(-1),
+        getProviderAuthStatus: () => ({ configured }), getAvailable: () => [],
         refresh: async (options: unknown) => { calls.push(options); return { aborted: false, errors: new Map() }; },
       },
       ui: { notify: (message: string) => notices.push(message) },
@@ -71,9 +74,9 @@ test('入口仅注册String AI且无配置时不联网或修改其他凭据', as
       assert.match(notices.at(-1)!, /login/);
       configured = true;
       await configuredRefresh.handler('', ctx);
-      assert.deepEqual(calls, [{ providers: ['string-ai'], allowNetwork: true, force: true }]);
+      assert.deepEqual(calls, [{ force: true }]);
       await configuredRefresh.handler('', {
-        modelRegistry: {
+        modelRegistry: { getRegisteredNativeProvider: () => registered.at(-1),
           getProviderAuthStatus: () => ({ configured: true }),
           refresh: async () => { throw new Error('fixture-sensitive-error-body'); },
         },
