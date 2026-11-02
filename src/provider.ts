@@ -29,6 +29,8 @@ export interface StringAiStatus {
 
 export interface StringAiProvider extends Provider<StringAiApi> {
   readonly account: AccountState;
+  /** 宿主撤销后本实例永久失效；只能重启新 runtime。 */
+  deactivate(): void;
   /** 配置/实现/登录策略兼容性；只在同一宿主 registry 内复用，不缓存凭据。 */
   canReuse(config: StringAiConfig, fixedIdentity: boolean, implementation: string, identity?: string): boolean;
   setAccountEndpoint(baseUrl: string | undefined): void;
@@ -59,13 +61,14 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
   const account = new AccountState(config.timeoutMs);
   account.identify(undefined, config.baseUrl);
   const catalogListeners = new Set<() => void>();
+  let deactivated = false;
   let generation = 0;
   let authGeneration = 0;
   // 身份代次不随同身份刷新变化，专门防止 Key/端点 ABA 复活。
   let identityEpoch = 0;
   let discovery: { key: string; baseUrl: string; epoch: number; controller: AbortController; promise: Promise<Awaited<ReturnType<typeof discoverModels>>> } | undefined;
   let confirming: Promise<void> | undefined;
-  let hostRefresh: Promise<void> | undefined;
+  let hostRefresh: { pending: Promise<boolean>; offline: boolean } | undefined;
   const invalidateIdentity = () => {
     identityEpoch++;
     discovery?.controller.abort();
@@ -96,7 +99,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
   let endpoint = config.baseUrl;
   let catalogEndpoint: string | undefined;
   const visible = () =>
-    Boolean(catalogKey && catalogKey === resolvedKey && catalogEndpoint === endpoint);
+    Boolean(!deactivated && catalogKey && catalogKey === resolvedKey && catalogEndpoint === endpoint);
   const allowed = (credential: Credential | undefined) =>
     visible() &&
     (credential === undefined ||
@@ -136,8 +139,10 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
       return nativeAuth.login(interaction);
     },
     resolve: async (input: Parameters<typeof nativeAuth.resolve>[0]) => {
+      if (deactivated) return undefined;
       const ticket = ++authGeneration;
       const result = await nativeAuth.resolve(input);
+      if (deactivated) return undefined;
       if (ticket === authGeneration) {
         if (resolvedKey !== result?.auth.apiKey) {
           generation++; invalidateIdentity();
@@ -167,6 +172,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
     model.provider === 'string-ai' &&
     models.some((item) => item.id === model.id && item.api === model.api && item.baseUrl === model.baseUrl);
   const assertRequest = (model: Model<Api>, options?: StreamOptions) => {
+    if (deactivated) throw new Error('String AI 已停用，请重启宿主。');
     if (model.api === 'anthropic-messages' && options && 'client' in options && options.client !== undefined)
       throw new Error('String AI 不允许传入外部 client，请使用受控传输。');
     if (options?.transport && !['auto', 'sse'].includes(options.transport))
@@ -271,10 +277,13 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
       default: throw new Error('String AI 未支持该请求协议。');
     }
   };
-  const refreshCatalog = async (context?: RefreshModelsContext): Promise<void> => {
+  const refreshCatalog = async (context?: RefreshModelsContext): Promise<boolean> => {
+    if (deactivated) return false;
       // 不读取stored，也不提供persist：授权目录仅限本实例内存。
       // 原生publish与本地代次双重检查，覆盖宿主刷新及直接并发调用。
-      const ticket = ++generation;
+      // 同身份离线阶段只同步本地状态，不能抢占自主联网确认的发布代次。
+      // 联网发布仍互相取代；离线身份变化在获准提交时另行递增代次。
+      let ticket = context?.allowNetwork === false ? generation : ++generation;
       const publish = async (update: () => void) => {
         let applied = false;
         const commit = () => {
@@ -299,6 +308,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
       if (
         !(await publish(() => {
           if (endpoint !== baseUrl || (key && resolvedKey !== key)) {
+            if (context?.allowNetwork === false) ticket = ++generation;
             if (resolvedKey !== undefined) autoConfirm = false;
             invalidateIdentity();
           }
@@ -318,8 +328,8 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
           }
         }))
       )
-        return;
-      if (context?.allowNetwork === false || process.env.PI_OFFLINE !== undefined || !baseUrl || !key) return;
+        return false;
+      if (context?.allowNetwork === false || process.env.PI_OFFLINE !== undefined || !baseUrl || !key) return true;
       let catalog: Awaited<ReturnType<typeof discoverModels>>;
       try {
         catalog = await discover(key, baseUrl, context?.signal);
@@ -432,6 +442,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
           try { listener(); } catch { /* UI 订阅失败不改变目录刷新结果。 */ }
         }
       }
+      return published;
   };
   const confirmRequest = async (model: Model<Api>, options?: StreamOptions) => {
     const epoch = identityEpoch;
@@ -445,10 +456,15 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
     unchanged();
     // 不用调用者的模型或 Key 修改当前身份；只确认宿主已解析的有效身份。
     if (!hasCatalog && autoConfirm && !['auth', 'permission'].includes(status.lastError?.code ?? '') && key && key === resolvedKey && endpoint && process.env.PI_OFFLINE === undefined) {
-      if (hostRefresh) await waitFor(hostRefresh, options?.signal);
-      else {
+      const host = hostRefresh;
+      const acceptedOffline = host ? await waitFor(host.pending, options?.signal) && host.offline : true;
+      unchanged();
+      // 仅获准的离线阶段完成不代表目录已确认；请求可以进行自己的首次确认。
+      // 联网发布被拒绝、取消或失败时不得用自主发布绕过宿主授权。
+      if (acceptedOffline && !hasCatalog && autoConfirm && key === resolvedKey
+        && process.env.PI_OFFLINE === undefined && !['auth', 'permission'].includes(status.lastError?.code ?? '')) {
         if (!confirming) {
-          const pending = refreshCatalog(); confirming = pending;
+          const pending = refreshCatalog().then(() => {}); confirming = pending;
           void pending.finally(() => { if (confirming === pending) confirming = undefined; }).catch(() => {});
         }
         await waitFor(confirming, options?.signal);
@@ -496,9 +512,15 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
   });
   return {
     ...provider,
-    canReuse: (next, fixed, source, identity) => fixed === fixedIdentity && (!fixed || (!!fixedIdentityId && identity === fixedIdentityId))
+    canReuse: (next, fixed, source, identity) => !deactivated && fixed === fixedIdentity && (!fixed || (!!fixedIdentityId && identity === fixedIdentityId))
       && source === implementation && canonicalConfig(next) === compatibility,
     validateRequest,
+    deactivate: () => {
+      deactivated = true; generation++; authGeneration++; invalidateIdentity(); autoConfirm = false;
+      models = []; xaiReferenceIds.clear(); hasCatalog = false; resolvedKey = undefined;
+      catalogKey = undefined; catalogEndpoint = undefined; account.identify(undefined, undefined);
+      catalogListeners.clear();
+    },
     account,
     setAccountEndpoint: (baseUrl) => {
       const next = baseUrl ? normalizeBaseUrl(baseUrl, config.allowInsecureLocalhost) : undefined;
@@ -528,9 +550,11 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
       ...(visible() ? structuredClone(status) : { unknownCount: 0, stale: false }),
     }),
     refreshModels: (context) => {
-      const pending = refreshCatalog(context); hostRefresh = pending;
-      void pending.finally(() => { if (hostRefresh === pending) hostRefresh = undefined; }).catch(() => {});
-      return pending;
+      const current = { pending: refreshCatalog(context), offline: context.allowNetwork === false };
+      // 离线读不能遮蔽正在进行的联网发布及其拒绝/取消结果。
+      if (!hostRefresh || hostRefresh.offline || !current.offline) hostRefresh = current;
+      void current.pending.finally(() => { if (hostRefresh === current) hostRefresh = undefined; }).catch(() => {});
+      return current.pending.then(() => {});
     },
   };
 }

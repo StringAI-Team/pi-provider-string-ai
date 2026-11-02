@@ -1,0 +1,86 @@
+{
+  "baseCommit": "b56f2121782f78211e5e02b7fa1c8999feaddbf6",
+  "pluginVersion": "0.1.0-beta.10",
+  "patchSha256": "3f9bb539075d56d85dbf1bbdb7a7b501b6db86a8a8395c808dcfad8acf4e158c",
+  "normalization": "CRLF to LF only; no other changes",
+  "files": [
+    {
+      "path": "packages/backend/src/pi-backend.ts",
+      "baseSha256": "5eeef7a84eea7a70c8a123fc2085990320d03b0c0a23aef58ed9b4521a749c39",
+      "reviewedSha256": "699915bdecd989789b8d647f7fbb31cf39b59431e0d8b5ceabb45e747863bdc0",
+      "appliedSha256": "699915bdecd989789b8d647f7fbb31cf39b59431e0d8b5ceabb45e747863bdc0",
+      "lfSha256": "699915bdecd989789b8d647f7fbb31cf39b59431e0d8b5ceabb45e747863bdc0",
+      "byteExact": true,
+      "normalizedEqual": true
+    },
+    {
+      "path": "packages/backend/src/settings/settings.ts",
+      "baseSha256": "e2fb50f44522f76b14637632b70542fd259068ef148c6d45ab573bc3090701a2",
+      "reviewedSha256": "4902efe216bba988630838df2fa960f076c6b36d9e81982645383d6eee7d29a2",
+      "appliedSha256": "073764ba0518ecdd8fb863e12868c272e8e8930b46fa86c3568bf42f39da44a1",
+      "lfSha256": "073764ba0518ecdd8fb863e12868c272e8e8930b46fa86c3568bf42f39da44a1",
+      "byteExact": false,
+      "normalizedEqual": true
+    },
+    {
+      "path": "packages/backend/src/provider-startup.ts",
+      "baseSha256": null,
+      "reviewedSha256": "ddaf833b8ee17e25b225a8139365ce97efff63e4143846b0c3e737e5614f5055",
+      "appliedSha256": "ddaf833b8ee17e25b225a8139365ce97efff63e4143846b0c3e737e5614f5055",
+      "lfSha256": "ddaf833b8ee17e25b225a8139365ce97efff63e4143846b0c3e737e5614f5055",
+      "byteExact": true,
+      "normalizedEqual": true
+    },
+    {
+      "path": "packages/backend/src/model-refresh.ts",
+      "baseSha256": null,
+      "reviewedSha256": "511162a0be646fa8057f50b09088ce31111f9567ca7d4b5c763e817bdf5655b9",
+      "appliedSha256": "511162a0be646fa8057f50b09088ce31111f9567ca7d4b5c763e817bdf5655b9",
+      "lfSha256": "511162a0be646fa8057f50b09088ce31111f9567ca7d4b5c763e817bdf5655b9",
+      "byteExact": true,
+      "normalizedEqual": true
+    },
+    {
+      "path": "packages/backend/test/packages-admin.test.ts",
+      "baseSha256": "93794b5d8edb8089117e9729b7a0561513f6231ac319c560445b035358fd000d",
+      "reviewedSha256": "3702e89781ceda65aa008321157b24a40d76ed43d315a075be66949a1f545f97",
+      "appliedSha256": "7d977b9e7317c35c17b61e34563d4a2ec5d9eea09a0febce1cd5ef5a8c825ab6",
+      "lfSha256": "7d977b9e7317c35c17b61e34563d4a2ec5d9eea09a0febce1cd5ef5a8c825ab6",
+      "byteExact": false,
+      "normalizedEqual": true
+    },
+    {
+      "path": "packages/backend/test/model-refresh.test.ts",
+      "baseSha256": null,
+      "reviewedSha256": "04c6de1f781fc7fd2f9115fa408110821233629a91dfde59340b3f8fcc3a3752",
+      "appliedSha256": "04c6de1f781fc7fd2f9115fa408110821233629a91dfde59340b3f8fcc3a3752",
+      "lfSha256": "04c6de1f781fc7fd2f9115fa408110821233629a91dfde59340b3f8fcc3a3752",
+      "byteExact": true,
+      "normalizedEqual": true
+    },
+    {
+      "path": "packages/desktop/src/renderer/src/stores/catalog.ts",
+      "baseSha256": "f6f9219648dba547bb51e0077b2edffbbf04688f857b334beacd555e815c2d67",
+      "reviewedSha256": "2b7964143ddfb9ba21aa4c533a5abfaf95706500552ba10c0704d2652e69f55d",
+      "appliedSha256": "2b7964143ddfb9ba21aa4c533a5abfaf95706500552ba10c0704d2652e69f55d",
+      "lfSha256": "2b7964143ddfb9ba21aa4c533a5abfaf95706500552ba10c0704d2652e69f55d",
+      "byteExact": true,
+      "normalizedEqual": true
+    },
+    {
+      "path": "packages/desktop/src/renderer/src/stores/settings-catalog.test.ts",
+      "baseSha256": "582a803731fc033d7df499dc54b1543ac28bb790deeb2b9b69e63a8bbbeed5e5",
+      "reviewedSha256": "dfe01c0942ad134b2736654d3e8d922ba22237fe84ff85f1ca3dbc82a4c302cb",
+      "appliedSha256": "dfe01c0942ad134b2736654d3e8d922ba22237fe84ff85f1ca3dbc82a4c302cb",
+      "lfSha256": "dfe01c0942ad134b2736654d3e8d922ba22237fe84ff85f1ca3dbc82a4c302cb",
+      "byteExact": true,
+      "normalizedEqual": true
+    }
+  ],
+  "sdkRefreshPatchIncluded": false,
+  "prerequisites": {
+  "package.json": "90345a09da466944a217b2728a9dd00c3233dd14778d4b871eaf933f039a474f",
+  "package-lock.json": "91e20c5f0e2ddc60e6981061002c9e1fabde7c003d28b707d9bb726e88fcbf26",
+  "patches/@earendil-works+pi-coding-agent+1.4.0.patch": "81bb68ca81ef97a957ee6fc00d852c6fa26e1700378837caa41bb82b456cf401"
+}
+}

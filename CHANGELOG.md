@@ -1,5 +1,13 @@
 # 变更记录
 
+## 0.1.0-beta.10
+
+- 新增 `percho:provider-activation:v1` 显式版本化宿主契约；共享实例支持停用撤销，旧会话与持有模型不能凭过期目录复活。
+- **必须同时应用 Percho 配套补丁**：固定宿主基线 `b56f2121782f78211e5e02b7fa1c8999feaddbf6`，交付位于源码仓库 `host-patch/percho-provider-startup/`，不包含在 npm 包。旧宿主单装新版 npm 不能修复零会话冷启动，官方 Pi 不提供该契约的通用 startup 钩子。
+- 宿主补丁增加用户级发现、初始目录屏障、安装后选择器同步、完整 Provider 过滤、503 可恢复诊断，以及 shutdown 的取消/撤销/join。刷新协调只在 Percho 调用侧，不携带已撤销的 SDK 通用 FIFO。
+- 交付补丁逐文件绑定独立复审源码；发布准备阶段未再修改受审宿主逻辑。独立复审 PASS_SCOPED 仅覆盖组合及四项阻断；相关插件 303/299/4（总数/通过/既有 SEC-01 失败）、宿主 66/57/9（既有 settings 失败）、renderer 52/52。历史全量 29 失败 / 2 跳过仍保留，不声称全绿。
+- 原版 SDK 的 SEC-01 风险、任意不返回 factory 的无界 shutdown 等待、第三方直接 SDK 调用、完整桌面/安装器和真实账户验收仍是边界。未发布的 launcher 不在此次 npm 白名单或提交范围。
+
 ## 0.1.0-beta.9
 
 - 修复 Percho 多会话中同名 Provider 被新会话覆盖，导致已确认模型目录消失、模型选择器显示无可用 provider 以及后续请求失败。

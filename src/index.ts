@@ -62,11 +62,23 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
       const active = currentStringAiProvider(registry);
       if (!active?.canReuse?.(config, fixedIdentity, createStringAiProvider.toString(), request.identity))
         throw new Error('String AI：共享 Provider 配置、身份模式或实现冲突，未覆盖现有实例；请使用独立运行时。');
-      return;
+      return active;
     }
     // 查询与注册之间没有 await；同 runtime 的并发 session_start 只能创建一次。
-    register(create());
+    const provider = create();
+    register(provider);
+    return provider;
   };
+  // 显式宿主级激活契约（非 SDK startup 钩子），只供用户级资源加载器收集。
+  // 不传配置/凭据，不创建会话，不使用固定身份启动器握手。
+  if (!fixedIdentity) pi.events?.emit('percho:provider-activation:v1', {
+    version: 1,
+    id: 'string-ai',
+    activate: (runtime: ModelRuntime) => {
+      const provider = ensure(runtime, (value) => runtime.registerNativeProvider(value));
+      return { deactivate: () => provider.deactivate() };
+    },
+  });
   if (fixedIdentity && request.runtime && request.identity) {
     const runtime = request.runtime;
     ensure(runtime, (provider) => runtime.registerNativeProvider(provider));

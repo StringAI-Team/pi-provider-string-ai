@@ -1,0 +1,496 @@
+diff --git a/packages/backend/src/model-refresh.ts b/packages/backend/src/model-refresh.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..16a2fea837b4f9d5783e803960915bc05e1f640b
+--- /dev/null
++++ b/packages/backend/src/model-refresh.ts
+@@ -0,0 +1,32 @@
++import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
++
++type RefreshOptions = Parameters<ModelRuntime["refresh"]>[0];
++type RefreshResult = Awaited<ReturnType<ModelRuntime["refresh"]>>;
++
++/** Order only Percho-owned catalog operations, never Provider/SDK callbacks. */
++export class HostModelRefresh {
++	private tail: Promise<unknown> = Promise.resolve();
++
++	async refresh(runtime: ModelRuntime, options: RefreshOptions): Promise<RefreshResult> {
++		const signal = options?.signal;
++		if (signal?.aborted) return { aborted: true, errors: new Map() };
++		const previous = this.tail;
++		let abort: (() => void) | undefined;
++		const cancelled = new Promise<false>((resolve) => {
++			abort = () => resolve(false);
++			signal?.addEventListener("abort", abort, { once: true });
++		});
++		const work = (async () => {
++			try {
++				const ready = await Promise.race([previous.then(() => true), cancelled]);
++				if (!ready || signal?.aborted) return { aborted: true, errors: new Map() };
++				return await runtime.refresh(options);
++			} finally {
++				if (abort) signal?.removeEventListener("abort", abort);
++			}
++		})();
++		// A cancelled waiter must not let its successor overtake the previous work.
++		this.tail = Promise.allSettled([previous, work]).then(() => {});
++		return work;
++	}
++}
+diff --git a/packages/backend/src/pi-backend.ts b/packages/backend/src/pi-backend.ts
+index 4accc0a76078dcad8c631086dbb0a5f66998af2a..09c91cb3605e0099dff7b4df0f36e7ac588726a2 100644
+--- a/packages/backend/src/pi-backend.ts
++++ b/packages/backend/src/pi-backend.ts
+@@ -78,6 +78,7 @@ import { Emitter } from "./emitter";
+ import { createLogger } from "./log";
+ import { listMcpServers, removeMcpServer, upsertMcpServer } from "./mcp/config-store";
+ import { parseMcpNotice } from "./mcp/notices";
++import { HostModelRefresh } from "./model-refresh";
+ import { PackageAdmin } from "./packages/admin";
+ import { loadPermissionConfig } from "./permissions";
+ import {
+@@ -91,6 +92,7 @@ import { walkProjectFiles } from "./project/files";
+ import { TrustGate } from "./project/trust";
+ import { ProjectResourceLoader } from "./project/trust-loader";
+ import { addAllowedPattern, addWorkspaceRoot } from "./project/workspace-store";
++import { ProviderCatalogError, ProviderStartup } from "./provider-startup";
+ import {
+ 	composerInputBridge,
+ 	composerQueueDocument,
+@@ -258,6 +260,7 @@ export class PiBackend {
+ 				this.shutdownFailures.push(error);
+ 			}
+ 		};
++		attempt(() => this.providerStartup?.stop());
+ 		attempt(() => this.trustGate.dispose());
+ 		attempt(() => this.login.dispose());
+ 		attempt(() => this.historyGate.dispose());
+@@ -278,7 +281,10 @@ export class PiBackend {
+ 	shutdown(): Promise<void> {
+ 		this.beginShutdown();
+ 		this.shutdownPromise ??= (async () => {
+-			await Promise.allSettled([...this.creationFlights]);
++			await Promise.allSettled([...this.creationFlights, ...(this.modelPromise ? [this.modelPromise] : [])]);
++			// Extension factories have no cancellation API: abort our publication, then
++			// join discovery/reloads. Do not report stopped while a factory still runs.
++			await this.providerStartup?.settled();
+ 			const entries = this.registry.list();
+ 			const aborted = await this.shutdownAborts;
+ 			const disposed = await Promise.allSettled(entries.map((entry) => this.disposeSession(entry)));
+@@ -356,8 +362,10 @@ export class PiBackend {
+ 	private readonly eventRates = new EventRateTracker();
+ 	private modelRuntime: ModelRuntime | undefined;
+ 	private modelPromise: Promise<ModelRuntime> | undefined;
++	private providerStartup: ProviderStartup | undefined;
+ 	/** 设置页（provider/模型/凭证配置）服务 */
+-	readonly settings = new SettingsService(() => this.getModelRuntime());
++	private readonly modelRefresh = new HostModelRefresh();
++	readonly settings = new SettingsService(() => this.getModelRuntime(), this.modelRefresh);
+ 	/** opencode-go 套餐额度（TTL 缓存；无 key 返回 null） */
+ 	private readonly quota = makeQuotaService(() => this.getModelRuntime());
+ 	/** provider 交互登录服务（OAuth + api_key 交互，如 Google Vertex），事件经 onLoginEvent 分发 */
+@@ -370,7 +378,11 @@ export class PiBackend {
+ 
+ 	constructor(private readonly options: PiBackendOptions = {}) {
+ 		this.packages = new PackageAdmin({
+-			reloadIdleSessions: () => this.reloadIdleSessions(undefined),
++			reloadIdleSessions: async () => {
++				await this.getModelRuntime();
++				await this.providerStartup?.reload();
++				return this.reloadIdleSessions(undefined);
++			},
+ 			defaultCwd: options.defaultCwd,
+ 		});
+ 		this.projectLoader = new ProjectResourceLoader({
+@@ -561,9 +573,32 @@ export class PiBackend {
+ 	}
+ 
+ 	private async getModelRuntime(): Promise<ModelRuntime> {
+-		if (this.modelRuntime) return this.modelRuntime;
++		this.assertRunning();
++		if (this.modelRuntime) {
++			await this.providerStartup?.settled();
++			this.assertRunning();
++			return this.modelRuntime;
++		}
+ 		if (!this.modelPromise) {
+-			this.modelPromise = ModelRuntime.create();
++			this.modelPromise = ModelRuntime.create()
++				.then(async (runtime) => {
++					this.assertRunning();
++					this.providerStartup = new ProviderStartup(runtime, this.modelRefresh);
++					try {
++						await this.providerStartup.start();
++					} catch (error) {
++						if (!(error instanceof ProviderCatalogError)) throw error;
++						// Keep the workbench usable. Explicit settings refresh reports failures
++						// and retries once; local reads never retry network discovery.
++						log.warn(error.message);
++					}
++					this.assertRunning();
++					return runtime;
++				})
++				.catch((error) => {
++					this.modelPromise = undefined;
++					throw error;
++				});
+ 		}
+ 		this.modelRuntime = await this.modelPromise;
+ 		return this.modelRuntime;
+diff --git a/packages/backend/src/provider-startup.ts b/packages/backend/src/provider-startup.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5138f0fae7202ac51f3e06e85802ff2a37feb956
+--- /dev/null
++++ b/packages/backend/src/provider-startup.ts
+@@ -0,0 +1,123 @@
++import {
++	createEventBus,
++	DefaultResourceLoader,
++	getAgentDir,
++	type ModelRuntime,
++	SettingsManager,
++} from "@earendil-works/pi-coding-agent";
++
++import { HostModelRefresh } from "./model-refresh";
++
++/** Explicit Percho extension contract; not an SDK lifecycle event. */
++interface Activation {
++	version: 1;
++	id: string;
++	activate(runtime: ModelRuntime): { deactivate(): void };
++}
++
++/** Recoverable catalog failure; extension contract/load failures remain fatal. */
++export class ProviderCatalogError extends Error {}
++
++export class ProviderStartup {
++	private ready?: Promise<void>;
++	private readonly controller = new AbortController();
++	stop(): void {
++		this.controller.abort();
++		for (const active of this.active.values()) active.deactivate();
++	}
++	async settled(): Promise<void> {
++		await this.ready?.catch(() => {});
++	}
++	private active = new Map<string, { deactivate(): void }>();
++	constructor(
++		private readonly runtime: ModelRuntime,
++		private readonly modelRefresh = new HostModelRefresh(),
++	) {}
++	start(): Promise<void> {
++		this.ready ??= this.activate();
++		return this.ready;
++	}
++	reload(): Promise<void> {
++		const next = (this.ready ?? Promise.resolve()).catch(() => {}).then(() => this.activate());
++		this.ready = next;
++		return next;
++	}
++	private async activate(): Promise<void> {
++		this.controller.signal.throwIfAborted();
++		const agentDir = getAgentDir();
++		const events = createEventBus();
++		const entries = new Map<string, Activation>();
++		let contractConflict = false;
++		events.on("percho:provider-activation:v1", (value) => {
++			const entry = value as Activation;
++			if (
++				entry?.version !== 1 ||
++				typeof entry.id !== "string" ||
++				typeof entry.activate !== "function" ||
++				entries.has(entry.id)
++			) {
++				contractConflict = true;
++				return;
++			}
++			entries.set(entry.id, entry);
++		});
++		// Never use the current project or merge its settings into global startup.
++		const settingsManager = SettingsManager.create(agentDir, agentDir, { projectTrusted: false });
++		const loader = new DefaultResourceLoader({
++			cwd: agentDir,
++			agentDir,
++			settingsManager,
++			eventBus: events,
++			noSkills: true,
++			noPromptTemplates: true,
++			noThemes: true,
++			noContextFiles: true,
++		});
++		try {
++			await loader.reload();
++			this.controller.signal.throwIfAborted();
++			if (contractConflict || loader.getExtensions().errors.length) {
++				// A partial discovery is not authority to retain a now-disabled provider.
++				for (const active of this.active.values()) active.deactivate();
++				await this.modelRefresh.refresh(this.runtime, { allowNetwork: false });
++				throw new Error(
++					contractConflict
++						? "Provider startup contract conflict; restart required"
++						: "Provider startup: enabled extension failed to load; restart required",
++				);
++			}
++			let removed = false;
++			for (const [id, active] of this.active)
++				if (!entries.has(id)) {
++					active.deactivate();
++					removed = true;
++				}
++			if (removed) {
++				await this.modelRefresh.refresh(this.runtime, { allowNetwork: false });
++				throw new Error("Provider removed or disabled; restart required (已撤销，待重启)");
++			}
++			for (const entry of entries.values()) {
++				try {
++					this.active.set(entry.id, entry.activate(this.runtime));
++				} catch {
++					this.active.get(entry.id)?.deactivate();
++					await this.modelRefresh.refresh(this.runtime, { allowNetwork: false });
++					throw new Error("Provider implementation/configuration changed; restart required (待重启)");
++				}
++			}
++			if (!entries.size) return;
++			// Synchronize locally, then refresh all providers so every availability filter runs.
++			await this.modelRefresh.refresh(this.runtime, { allowNetwork: false });
++			const result = await this.modelRefresh.refresh(this.runtime, {
++				allowNetwork: process.env.PI_OFFLINE === undefined,
++				signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(15_000)]),
++			});
++			if (result.aborted || result.errors.size)
++				throw new ProviderCatalogError(
++					"Provider startup catalog failed; refresh models in settings to retry",
++				);
++		} finally {
++			events.clear();
++		}
++	}
++}
+diff --git a/packages/backend/src/settings/settings.ts b/packages/backend/src/settings/settings.ts
+index 07128c8593cf417cdd146eb10409ce2a414a121e..d7e8bc430aaf2159903744bbbde448e80a08f28a 100644
+--- a/packages/backend/src/settings/settings.ts
++++ b/packages/backend/src/settings/settings.ts
+@@ -11,6 +11,7 @@ import type {
+ 	UpstreamModelsInput,
+ } from "@percho/shared";
+ import { JsonStore } from "../json-store";
++import { HostModelRefresh } from "../model-refresh";
+ import { buildMetaIndex, enrichUpstreamModels, fetchUpstreamModels } from "./upstream-models";
+ 
+ /** 内置 provider id 集合：models.json 里配置的 ID 命中它 = 「覆写内置」（有官方模型列表可共享），否则是全新自定义 provider */
+@@ -80,7 +81,10 @@ async function readJsonFile(path: string): Promise<JsonObject> {
+  * 写完统一经 ModelRuntime.refresh() 让运行中的会话生效。
+  */
+ export class SettingsService {
+-	constructor(private readonly getRuntime: () => Promise<ModelRuntime>) {}
++	constructor(
++		private readonly getRuntime: () => Promise<ModelRuntime>,
++		private readonly modelRefresh = new HostModelRefresh(),
++	) {}
+ 
+ 	private get authPath(): string {
+ 		return join(getAgentDir(), "auth.json");
+@@ -98,7 +102,7 @@ export class SettingsService {
+ 	private async refreshLocalModels(): Promise<void> {
+ 		const runtime = await this.getRuntime();
+ 		// Mutations are already durable; network catalog freshness must never block their IPC response.
+-		await runtime.refresh({ allowNetwork: false });
++		await this.modelRefresh.refresh(runtime, { allowNetwork: false });
+ 	}
+ 
+ 	/** 从 models.json 原文提取 per-model 元数据（保留「未设置」状态，编辑表单预填用） */
+@@ -119,15 +123,16 @@ export class SettingsService {
+ 		if (options?.forceNetwork) {
+ 			// 用户显式刷新 / 进入设置「模型」分类自动刷新才联网；SDK 的目录请求无内置超时，
+ 			// 这里兜底，超时抛错（UI 层回退到已加载的本地数据）
+-			const result = await runtime.refresh({
++			const result = await this.modelRefresh.refresh(runtime, {
+ 				allowNetwork: true,
+ 				force: true,
+ 				signal: AbortSignal.timeout(NETWORK_REFRESH_TIMEOUT_MS),
+ 			});
+ 			if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
++			if (result.errors?.size) throw new Error("刷新模型目录失败，请检查供应商状态后重试");
+ 		} else {
+ 			// 默认纯本地：内置目录 + models-store.json 缓存（refresh 的 allowNetwork 缺省为 true，必须显式关）
+-			await runtime.refresh({ allowNetwork: false });
++			await this.modelRefresh.refresh(runtime, { allowNetwork: false });
+ 		}
+ 		const customs = await this.readCustomProviders();
+ 		const customIds = new Set(Object.keys(customs));
+diff --git a/packages/backend/test/model-refresh.test.ts b/packages/backend/test/model-refresh.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d048f22e8c0fec86d8d9d8d4a02aec15443e3ff6
+--- /dev/null
++++ b/packages/backend/test/model-refresh.test.ts
+@@ -0,0 +1,70 @@
++import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
++import { describe, expect, it, vi } from "vitest";
++import { HostModelRefresh } from "../src/model-refresh";
++
++function barrier() {
++	let release!: () => void;
++	const promise = new Promise<void>((resolve) => {
++		release = resolve;
++	});
++	return { promise, release };
++}
++const result = () => ({ aborted: false, errors: new Map<string, Error>() });
++
++describe("Percho-owned model refresh ordering", () => {
++	it("releases completed queue results rather than retaining catalog history", async () => {
++		const runtime = { refresh: async () => result() } as unknown as ModelRuntime;
++		const host = new HostModelRefresh();
++		await host.refresh(runtime, { allowNetwork: false });
++		const internal = host as unknown as { tail: Promise<unknown> };
++		expect(await internal.tail).toBeUndefined();
++	});
++
++	it("cancels a queued caller without overtaking an active refresh", async () => {
++		const entered = barrier();
++		const held = barrier();
++		const refresh = vi.fn(async () => {
++			entered.release();
++			await held.promise;
++			return result();
++		});
++		const runtime = { refresh } as unknown as ModelRuntime;
++		const host = new HostModelRefresh();
++		const first = host.refresh(runtime, { allowNetwork: true });
++		await entered.promise;
++		const controller = new AbortController();
++		const second = host.refresh(runtime, { allowNetwork: false, signal: controller.signal });
++		controller.abort();
++		try {
++			expect(
++				await Promise.race([second, new Promise((resolve) => setTimeout(() => resolve("pending"), 200))]),
++			).toEqual({ aborted: true, errors: new Map() });
++			const third = host.refresh(runtime, { allowNetwork: false });
++			await Promise.resolve();
++			expect(refresh).toHaveBeenCalledTimes(1);
++			held.release();
++			await Promise.all([first, third]);
++			expect(refresh).toHaveBeenCalledTimes(2);
++		} finally {
++			held.release();
++			await first;
++		}
++	});
++
++	it("does not intercept native provider reentrant refresh", async () => {
++		const nativeRefresh = vi.fn(async () => result());
++		const runtime = { refresh: nativeRefresh } as unknown as ModelRuntime;
++		nativeRefresh.mockImplementationOnce(async () => runtime.refresh({ providers: [], allowNetwork: false }));
++		const host = new HostModelRefresh();
++		expect(await host.refresh(runtime, { allowNetwork: true })).toEqual(result());
++		expect(nativeRefresh).toHaveBeenCalledTimes(2);
++	});
++
++	it("preserves rejection and allows the next explicit operation", async () => {
++		const refresh = vi.fn().mockRejectedValueOnce(new Error("fixture failure")).mockResolvedValue(result());
++		const runtime = { refresh } as unknown as ModelRuntime;
++		const host = new HostModelRefresh();
++		await expect(host.refresh(runtime, { allowNetwork: true })).rejects.toThrow("fixture failure");
++		expect(await host.refresh(runtime, { allowNetwork: true })).toEqual(result());
++	});
++});
+diff --git a/packages/backend/test/packages-admin.test.ts b/packages/backend/test/packages-admin.test.ts
+index d7990880a6137d0f1ac2f5b646025832b6c1a35d..36c2a603aeb69b277ee3ef6e893e6c2367315733 100644
+--- a/packages/backend/test/packages-admin.test.ts
++++ b/packages/backend/test/packages-admin.test.ts
+@@ -106,6 +106,9 @@ function stubSession(state: { sessionId: string; isStreaming?: boolean; isCompac
+ }
+ function backendWithSessions(sessions: AgentSession[]) {
+ 	const backend = new PiBackend();
++ // Keep this partial-SDK fixture scoped to the existing idle reload guard.
++ // Real activation is covered by the manifest Backend integration runner.
++ vi.spyOn(backend as unknown as { getModelRuntime(): Promise<unknown> }, "getModelRuntime").mockResolvedValue({});
+ 	const registry = (backend as unknown as { registry: SessionRegistry }).registry;
+ 	for (const session of sessions)
+ 		registry.add({ session, unsubscribe: () => {}, cwd: join(tmpdir(), "package-cwd") });
+diff --git a/packages/desktop/src/renderer/src/stores/catalog.ts b/packages/desktop/src/renderer/src/stores/catalog.ts
+index b7f8891e5a532c95e0461dcb9a77e88347ee9125..cd3fe3d23303055209c2462d2cb4d092e5b94c34 100644
+--- a/packages/desktop/src/renderer/src/stores/catalog.ts
++++ b/packages/desktop/src/renderer/src/stores/catalog.ts
+@@ -122,7 +122,7 @@ function createCatalogStore(environment: EnvironmentRef) {
+ 					await getExecutionApi(environment).installPackage({ name });
+ 					await get().refreshConfiguredPackages();
+ 					// backend reload后刷新模型域与已加载资源，不读取general/LAN。
+-					void getSettingsStore(environment).getState().refreshAfterMutation("packages");
++					await getSettingsStore(environment).getState().refreshAfterMutation("packages");
+ 				} catch (error) {
+ 					set((state) => ({
+ 						installErrors: {
+@@ -130,6 +130,9 @@ function createCatalogStore(environment: EnvironmentRef) {
+ 							[name]: error instanceof Error ? error.message : String(error),
+ 						},
+ 					}));
++					// Persistence may already have succeeded before runtime activation failed.
++					await get().refreshConfiguredPackages();
++					await getSettingsStore(environment).getState().refreshAfterMutation("packages");
+ 				} finally {
+ 					set((state) => {
+ 						const installingNames = { ...state.installingNames };
+@@ -158,7 +161,7 @@ function createCatalogStore(environment: EnvironmentRef) {
+ 					await getExecutionApi(environment).removePackage({ source, scope });
+ 					await get().refreshConfiguredPackages();
+ 					// backend reload后刷新模型域与已加载资源，不读取general/LAN。
+-					void getSettingsStore(environment).getState().refreshAfterMutation("packages");
++					await getSettingsStore(environment).getState().refreshAfterMutation("packages");
+ 				} catch (error) {
+ 					set((state) => ({
+ 						removeErrors: {
+@@ -166,6 +169,9 @@ function createCatalogStore(environment: EnvironmentRef) {
+ 							[source]: error instanceof Error ? error.message : String(error),
+ 						},
+ 					}));
++					// Persistence may already have succeeded before runtime activation failed.
++					await get().refreshConfiguredPackages();
++					await getSettingsStore(environment).getState().refreshAfterMutation("packages");
+ 				} finally {
+ 					set((state) => {
+ 						const removingSources = { ...state.removingSources };
+diff --git a/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts b/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts
+index cec984d8d09d2d499bbf4381b4ac659a14cbea37..05fc6df9a8caeb93e2a9074a239e43ec0e2f7e1d 100644
+--- a/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts
++++ b/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts
+@@ -308,6 +308,40 @@ describe("D10 consumer and mutation responsibilities", () => {
+ 	});
+ });
+ 
++describe("provider activation mutations", () => {
++	it("zero-session install waits for picker publication without opening settings", async () => {
++		const models = deferred<void>();
++		api.loadModels.mockReturnValue(models.promise);
++		api.listProviders.mockResolvedValue([]);
++		api.listConfiguredPackages.mockResolvedValue([]);
++		api.installPackage.mockResolvedValue(undefined);
++		const catalog = (await import("./catalog")).useCatalogStore;
++		let finished = false;
++		const operation = catalog
++			.getState()
++			.installCatalogPackage("fixture")
++			.then(() => {
++				finished = true;
++			});
++		await vi.waitFor(() => expect(api.loadModels).toHaveBeenCalledTimes(1));
++		expect(finished).toBe(false);
++		models.resolve();
++		await operation;
++		expect(store.getState().open).toBe(false);
++		expect(api.getLoadedResources).not.toHaveBeenCalled();
++	});
++	it("committed remove requiring restart still refreshes configured packages and picker", async () => {
++		api.listProviders.mockResolvedValue([]);
++		api.listConfiguredPackages.mockResolvedValue([]);
++		api.removePackage.mockRejectedValue(new Error("Provider removed; restart required"));
++		const catalog = (await import("./catalog")).useCatalogStore;
++		await catalog.getState().removeConfiguredPackage("fixture", "user");
++		expect(api.loadModels).toHaveBeenCalledTimes(1);
++		expect(api.listConfiguredPackages).toHaveBeenCalledTimes(1);
++		expect(catalog.getState().removeErrors.fixture).toContain("restart required");
++	});
++});
++
+ describe("D3 触发面：谁发请求", () => {
+ 	it("打开设置 / 进模型分类（refresh）只走本地目录，不发联网请求", async () => {
+ 		api.listProviders.mockResolvedValue(providers("local-a"));

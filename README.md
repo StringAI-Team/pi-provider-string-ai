@@ -1,11 +1,11 @@
 # String AI Pi Provider
 
-为官方 Pi 增加 `string-ai` 提供商。本版为 `0.1.0-beta.9`，包含 Percho 多会话目录修复。
+为官方 Pi 增加 `string-ai` 提供商。本版为 `0.1.0-beta.10`，增加 Percho 用户级零会话激活契约；必须搭配本文说明的宿主补丁，不能仅升级 npm 获得旧宿主冷启动修复。
 
 ## 安装
 
 ```sh
-pi install npm:pi-provider-string-ai@0.1.0-beta.9
+pi install npm:pi-provider-string-ai@0.1.0-beta.10
 pi list
 ```
 
@@ -71,7 +71,7 @@ DeepSeek 当前价卡返回 `account_dependent`，因此没有可显示的固定
 ## 卸载和更新
 
 ```sh
-pi remove npm:pi-provider-string-ai@0.1.0-beta.9
+pi remove npm:pi-provider-string-ai@0.1.0-beta.10
 ```
 
 固定版本不会自动升级。更新时安装新的明确版本，或执行：
@@ -98,8 +98,14 @@ pi update npm:pi-provider-string-ai@beta
 
 原版 Pi 1.4.0 的 `models.json` 组合分发仍可能在空目录/不同 API 时绕过基础 Provider，走全局适配器。
 该宿主边界不由插件单独修复；本地已有的 opt-in 宿主补丁会等待准入钩子，插件仍在真正发送前同步终检。
-本次验证使用真实公开 SDK、manifest 和 Percho v0.6.6 提取的 listModels/可见性/分组路径及回环模拟服务；涵盖流式期间创建和真实文件工具续轮，不代表完整 Percho 桌面或真实服务验收。
+beta.9 的历史验证使用公开 SDK、manifest 与 Percho v0.6.6 提取路径；beta.10 候选另外使用真实 Percho Backend、实际 npm pack 解包入口与回环模拟服务验证零会话激活和首次 SSE 请求。两者都不代表完整 Electron 桌面、安装器或真实服务验收。
 
-冷启动第一次选模早于 `session_start`，无会话草稿页也可能未加载插件；本修复不承诺这两条路径自动出现模型或自动采用默认。冷启动先完成登录/刷新，再由用户原生选模；完整修复需要宿主在初始选模和草稿查询前建立一次共享 Provider 注册与有效目录屏障。前端已打开选择器的缓存失效也需宿主接线。配置或实现改变时，请重启独立运行时，不用 `/reload` 覆盖其他会话正在使用的实例。
+**配套宿主是必要条件。** 插件通过 `percho:provider-activation:v1` 发布版本化契约；它不是 Pi SDK 的通用 startup 钩子。配套 Percho 补丁在用户级资源发现后、初始选模和无会话草稿查询前建立共享 Provider 与目录屏障，不创建隐藏会话、不执行未信任项目 factory。未修补的 Percho/官方 Pi 仍只走 `session_start` 等原有路径；单独安装本 npm 包不能修复旧宿主零会话冷启动，也不承诺自动采用默认模型。
 
-`/string-ai-refresh` 显式委托宿主**全量**模型刷新（可能查询其他已配置 Provider），避免 Pi 1.4.0 局部刷新复活其他 Provider 被过滤模型；不强制 `allowNetwork:true`，遵守宿主创建时捕获的联网策略。删除 `PI_OFFLINE` 后应重启原离线运行时。并发离线 listModels 仍可能废弃冷目录在线发布；插件会提示尚未发布，不冒报成功、不自动重试或切模。
+宿主维护者需从同版插件源码仓库取得 `host-patch/percho-provider-startup/README.md`、`percho-provider-startup.patch` 与 `manifest.json`。补丁固定宿主基线 `b56f2121782f78211e5e02b7fa1c8999feaddbf6`，含新增 provider-startup/model-refresh 源码与测试；这些维护者材料不在 npm 包内，不要对未知宿主版本直接套用。
+
+配套补丁对启动/设置页的宿主调用协调刷新，启动使用全 Provider 刷新保留其他 Provider 的过滤；不修改 SDK 通用刷新为 FIFO。目录 503 保留工作台并输出警告，普通读取不隐式重试，用户显式刷新仍会报告失败。卸载/禁用/不兼容重载先撤销旧 Provider，需重启，不覆盖其他会话的实例。shutdown 先撤销并取消，再等待宿主自身启动/重载完成；第三方 factory 无强制取消接口，可能无界等待。
+
+`/string-ai-refresh` 显式委托宿主**全量**模型刷新（可能查询其他已配置 Provider），避免 Pi 1.4.0 局部刷新复活其他 Provider 被过滤模型；不强制 `allowNetwork:true`，遵守宿主创建时捕获的联网策略。删除 `PI_OFFLINE` 后应重启原离线运行时。未修补宿主的并发离线 listModels 仍可能废弃冷目录在线发布；配套补丁仅协调 Percho 拥有的调用，不覆盖第三方直接 SDK 刷新。插件不冒报成功、不自动重试或切模。
+
+最终独立复审结论是 **PASS_SCOPED**，只覆盖该插件与受审补丁组合的四项阻断，不是全量全绿。受审相关测试记录为插件 303 项 / 299 通过 / 4 项既有 SEC-01 失败，宿主 66 项 / 57 通过 / 9 项既有 settings 失败，renderer 52/52；此前全量仍有 29 失败 / 2 跳过，不以专项结果抹去。原版 Pi 的 SEC-01 组合器绕过风险仍存在；该冷启动补丁不声称修复原版 SDK 的所有请求准入问题。
