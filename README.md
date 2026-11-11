@@ -31,12 +31,17 @@ Key 只在 Pi 提示中输入。默认地址是 `https://www.string.ink/v1`，�
 - `/string-ai-help`：查看登录和选模步骤。
 - `/string-ai-model`：查看可用模型数量。
 - `/string-ai-status`：查看认证、模型和价卡状态。
+- `/string-ai-models [精确ID]`：查看目录模型的档案来源或未匹配原因，不联网、不切模。
 - `/string-ai-refresh`：刷新模型、余额和价格。
 - `/string-ai-balance`：查询当前账户余额。
 
 ## 模型和价格
 
-模型必须与服务目录中的 ID 完全一致。OpenAI、Claude、Grok 使用对应的 Pi 参考模板。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 使用 `/v1/responses`。
+模型必须与当前 Key 服务目录中的 ID 完全一致。能力档案按“用户显式配置 > 插件自带档案 > Pi 参考模板”匹配，不根据名字前缀或 `owned_by` 猜测协议。
+
+插件自带 `claude-fable-5-2` 的固定参考档案，来源为校验过完整性的 `pi-ai@1.5.2` 模型数据，标为“插件参考”；不需要为了这个 ID 升级 Pi 1.4.0，也不继承上游端点或自动回退模型。参考能力和美元估算费用不表示 String 实测或分组账单。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 保留 String 档案并使用 `/v1/responses`。
+
+没有匹配档案的模型不进入可选列表。用 `/string-ai-models` 查看具体 ID 和原因；超过 20 项时用 `/string-ai-models <精确ID>` 查询。`/string-ai-status` 分别统计网关目录、已匹配、未知及各类档案来源。刷新目录不会下载新的能力档案。
 
 状态栏显示账户积分余额。`/model` 中显示输入、输出和缓存价格，单位是积分/百万 token。价格已包含倍率。
 
@@ -55,6 +60,10 @@ DeepSeek 当前价卡返回 `account_dependent`，因此没有可显示的固定
 }
 ```
 
+显式 `models` 仍可覆盖插件自带档案；添加档案时若要保留其余参考模型，须同时设置 `useBuiltinModels: true`。插件参考档案与 Pi 参考共用该开关；旧 `useBuiltinOpenAIModels: true` 仍只允许 OpenAI 参考，DeepSeek 的既有独立支持不变。
+
+档案支持严格校验的 `thinkingLevelMap` 和 `inputLimits`。必须依据实际能力填写，不要把旧型号改名当成新型号。配置修改后执行 `/reload`；共享宿主若报告实例配置或实现冲突，应重启宿主，不覆盖其他会话的 Provider。
+
 备用地址是 `https://ai.qpcmqam.cn/v1`。使用时同时设置 `baseUrl` 和 `useBuiltinModels: true`，然后执行 `/reload` 和 `/string-ai-refresh`。插件不会自动切换地址。
 
 自定义远程地址必须使用 HTTPS。只有显式设置 `allowInsecureLocalhost: true` 时，才允许本地回环使用 HTTP。
@@ -64,7 +73,7 @@ DeepSeek 当前价卡返回 `account_dependent`，因此没有可显示的固定
 - `401`：Key 无效或已撤销，重新执行 `/login string-ai`。
 - `403`：当前 Key 没有该模型或协议的权限。
 - `429`：达到限流、并发或额度限制。
-- 没有模型：执行 `/string-ai-status`。目录返回但没有匹配模型时，检查 `useBuiltinModels`。
+- 没有模型或少了模型：执行 `/string-ai-status`、`/string-ai-models`，检查匹配开关、档案及宿主协议支持；不必反复登录。
 - 离线：`PI_OFFLINE` 存在时不会联网刷新。恢复时删除该变量。
 - Windows 找不到 Bash：把 Git 的 `bin` 目录加入当前 PowerShell 的 `PATH`。
 
@@ -95,6 +104,7 @@ pi update npm:pi-provider-string-ai@beta
 插件无法读取宿主创建时捕获的私有联网设置；要求完全离线的宿主应保持 `PI_OFFLINE` 或阻止请求。
 状态、刷新、余额和选模命令读取当前原生 Provider；关闭一个会话只解除自己的 UI 订阅，不清其他会话的账户数据。
 账户接口 401 也撤销目录；目录 403 只撤销目录及价卡，独立钱包结果保留。
+每次新的账户 401 都独立撤销，包括显式刷新恢复目录后的再次失败；恢复过程中在途的旧目录和请求不能复活。旧错误快照的普通通知不会重复撤销新目录。
 
 原版 Pi 1.4.0 的 `models.json` 组合分发仍可能在空目录/不同 API 时绕过基础 Provider，走全局适配器。
 该宿主边界不由插件单独修复；本地已有的 opt-in 宿主补丁会等待准入钩子，插件仍在真正发送前同步终检。

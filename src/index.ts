@@ -4,6 +4,8 @@ import { loadConfig, type StringAiConfig } from './config.js';
 import { createStringAiProvider, currentStringAiProvider } from './provider.js';
 import { registerModelSelection } from './model-selection.js';
 import { registerAccountUI } from './account-ui.js';
+import { modelRegistryFingerprint } from './model-registry.js';
+import { formatModelDiagnostics } from './model-diagnostics.js';
 
 /** 只展示固定诊断文本，不回显服务响应、凭据或任意错误正文。 */
 function catalogErrorDescription(code?: string): string {
@@ -60,7 +62,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
     const current = registry.getRegisteredNativeProvider('string-ai');
     if (current) {
       const active = currentStringAiProvider(registry);
-      if (!active?.canReuse?.(config, fixedIdentity, createStringAiProvider.toString(), request.identity))
+      if (!active?.canReuse?.(config, fixedIdentity, createStringAiProvider.toString(), request.identity, modelRegistryFingerprint()))
         throw new Error('String AI：共享 Provider 配置、身份模式或实现冲突，未覆盖现有实例；请使用独立运行时。');
       return active;
     }
@@ -138,11 +140,11 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
         }
         if (status.modelCount === 0) {
           ctx.ui.notify(status.unknownCount > 0
-            ? `String AI：${status.unknownCount} 个目录模型缺少能力档案，当前没有可用模型。请检查 useBuiltinModels，或补充含 api 的有来源档案。`
+            ? `String AI：${status.unknownCount} 个目录模型缺少能力档案或未通过匹配，当前没有可用模型。请检查 useBuiltinModels，或补充含 api 的有来源档案。用 /string-ai-models 查看具体 ID 与原因。`
             : 'String AI：当前没有可用模型，请检查 Key 分组的模型范围。', 'warning');
           return;
         }
-        ctx.ui.notify(`String AI：刷新完成，可用模型 ${status.modelCount}；缺少能力档案 ${status.unknownCount}。用 /model 选择，Ctrl+S 保存默认。`, 'info');
+        ctx.ui.notify(`String AI：刷新完成，可用模型 ${status.modelCount}；未匹配模型 ${status.unknownCount}。${status.unknownCount ? '用 /string-ai-models 查看具体 ID 与原因。' : ''}用 /model 选择，Ctrl+S 保存默认。`, status.unknownCount ? 'warning' : 'info');
       } catch (error) {
         ctx.ui.notify(`String AI：${refreshErrorDescription(error)}`, 'error');
       }
@@ -164,9 +166,19 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
         : status.unknownCount > 0 ? '目录已返回但没有匹配档案；检查 useBuiltinModels 或补充含 api 的明确模型档案，不必反复登录。'
         : '当前目录为空，请检查 Key 分组的模型权限。';
       ctx.ui.notify(
-        `String AI：端点${active.baseUrl ? '已配置' : '未配置'}；${authentication}；可用模型 ${available.length}；目录模型 ${status.modelCount}；未知模型 ${status.unknownCount}；Pi参考模板 ${referenceCount}。${referenceCount > 0 ? 'Pi上游参考能力/估算费用，非String分组实际账单。' : ''}${status.stale ? '目录陈旧，请用 /string-ai-refresh 重新确认。' : ''}${status.lastError ? `最近目录错误：${catalogErrorDescription(status.lastError.code)}` : ''}${catalogHint}认证使用 /login string-ai，配置修改后使用 /reload。`,
-      status.stale || status.lastError || (status.checkedAt !== undefined && available.length === 0 && status.modelCount === 0) ? 'warning' : 'info',
+        `String AI：端点${active.baseUrl ? '已配置' : '未配置'}；${authentication}；可用模型 ${available.length}；目录模型 ${status.catalogCount ?? status.modelCount + status.unknownCount}；已匹配模型 ${status.modelCount}；未知模型 ${status.unknownCount}；Pi参考模板 ${referenceCount}；插件参考 ${status.pluginReferenceModelCount ?? 0}；String档案 ${status.stringProfileModelCount ?? 0}；用户档案 ${status.explicitModelCount ?? 0}。${referenceCount > 0 ? 'Pi上游参考能力/估算费用，非String分组实际账单。' : ''}${status.pluginReferenceModelCount ? '插件参考能力及估算费用不是String实测或账单。' : ''}${status.unknownCount ? '用 /string-ai-models 查看具体 ID 与原因。' : ''}${status.stale ? '目录陈旧，请用 /string-ai-refresh 重新确认。' : ''}${status.lastError ? `最近目录错误：${catalogErrorDescription(status.lastError.code)}` : ''}${catalogHint}认证使用 /login string-ai，配置修改后使用 /reload 或重启宿主。`,
+      status.stale || status.lastError || status.unknownCount > 0 || (status.checkedAt !== undefined && available.length === 0 && status.modelCount === 0) ? 'warning' : 'info',
       );
+    },
+  });
+  pi.registerCommand('string-ai-models', {
+    description: '查看模型 ID、档案来源与未匹配原因；可用精确 ID 查询，不联网',
+    handler: async (args, ctx) => {
+      const active = currentStringAiProvider(ctx.modelRegistry);
+      if (!active) { ctx.ui.notify('String AI：当前原生 Provider 未注册，请重新加载插件。', 'warning'); return; }
+      const status = active.getStatus();
+      ctx.ui.notify(formatModelDiagnostics(active.getModelDiagnostics?.(), status.stale, args.trim()),
+        status.stale || status.unknownCount > 0 || status.lastError ? 'warning' : 'info');
     },
   });
 }

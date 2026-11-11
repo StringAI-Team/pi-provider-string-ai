@@ -6,6 +6,29 @@ import { ModelConfig } from '../node_modules/@earendil-works/pi-coding-agent/dis
 import { composeModelProvider } from '../node_modules/@earendil-works/pi-coding-agent/dist/core/provider-composer.js';
 
 for (const simple of [false, true]) {
+  test(`SEC-01: ${simple ? 'simple' : 'full'} repeated account revocation cannot fall through nested composers`, async () => {
+    const f = await fixture();
+    try {
+      await f.setKey('fixture-repeated-401');
+      const empty = { getProvider: () => undefined } as unknown as ModelConfig;
+      const inner = composeModelProvider('string-ai', f.provider, empty, undefined);
+      f.models.setProvider(composeModelProvider('string-ai', inner, empty, undefined));
+      for (let round = 0; round < 3; round++) {
+        await f.models.refresh({ allowNetwork: true });
+        const model = f.provider.getModels()[0];
+        assert.ok(model);
+        await f.provider.account.refresh([model.id], async () => new Response('{}', { status: 401 }));
+        let sends = 0;
+        const options = { fetch: async () => { sends++; return new Response('{}', { status: 400 }); }, maxRetries: 0 };
+        const result = simple ? await f.models.completeSimple(model, { messages: [] }, options)
+          : await f.models.complete(model, { messages: [] }, options);
+        assert.equal(result.stopReason, 'error');
+        assert.equal(sends, 0, `round ${round}: empty catalog must not enable global dispatch`);
+        assert.match(result.errorMessage ?? '', /尚未确认/);
+      }
+    } finally { await f.close(); }
+  });
+
   test(`SEC-01：${simple ? 'simple' : 'full'}二次组合不丢准入，重叠扩展不绕过payload包装`, async () => {
     const f = await fixture();
     try {

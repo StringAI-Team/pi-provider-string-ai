@@ -10,6 +10,26 @@ const fixture = async (url: string | URL | Request) => {
     : { object: 'sub2api.key_pricing', schema_version: 1, currency: 'USD', unit: 'per_million_tokens', observed_at, effective_rate_multiplier: 0.8,
       data: [{ id: 'known', available: true, billing_mode: 'token', estimated: true, input: 2, output: 3, cache_read: null, cache_write: 0 }] });
 };
+
+test('auth revocation versions track new 401 events, not repeated snapshot notifications', async () => {
+  const { AccountState } = await import('../src/account-state.js');
+  const state = new AccountState(1000);
+  state.identify('fixture-repeated-401', 'https://example.invalid/v1');
+  assert.equal(state.getAuthRevocationVersion(), 0);
+  for (let round = 1; round <= 3; round++) {
+    await state.refresh(['known'], async () => new Response('{}', { status: 401 }));
+    assert.equal(state.getAuthRevocationVersion(), round, 'parallel 401s revoke only once per query');
+    state.revokePricing();
+    state.clearAuthResolution();
+    assert.equal(state.getAuthRevocationVersion(), round);
+  }
+  state.clear('auth');
+  assert.equal(state.getAuthRevocationVersion(), 4);
+  state.identify('fixture-new', 'https://example.invalid/v1');
+  await state.refresh([], fixture);
+  await state.refresh([], async () => new Response('{}', { status: 403 }));
+  assert.equal(state.getAuthRevocationVersion(), 4, 'non-auth changes never fabricate revocations');
+});
 test('新身份未查询与缺少端点分别提示，未满足前提不发请求', async () => {
   const { AccountState } = await import('../src/account-state.js');
   const state = new AccountState(1000); let requests = 0;

@@ -6,15 +6,18 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { childEnvironment, createSandbox, repository } from './sandbox.js';
 
-for (const source of ['openai', 'anthropic', 'xai']) {
-  test(`真实 manifest 多协议目录、显式选模和文件工具闭环：${source}`, { timeout: 60000 }, () => {
+for (const { source, modelId } of [
+  { source: 'openai' }, { source: 'anthropic' }, { source: 'xai' },
+  { source: 'anthropic', modelId: 'claude-fable-5-2' },
+]) {
+  test(`真实 manifest 多协议目录、显式选模和文件工具闭环：${modelId ?? source}`, { timeout: 60000 }, () => {
     const sandbox = createSandbox(`multi-${source}`);
     const packageRoot = process.env.STRING_AI_TEST_PACKAGE_ROOT ?? join(sandbox.root, 'package');
     if (!process.env.STRING_AI_TEST_PACKAGE_ROOT) {
       mkdirSync(packageRoot); cpSync(join(repository, 'src'), join(packageRoot, 'src'), { recursive: true }); cpSync(join(repository, 'package.json'), join(packageRoot, 'package.json'));
     }
     const input = join(sandbox.root, 'input.json');
-    writeFileSync(input, JSON.stringify({ ...sandbox, packageRoot, source }));
+    writeFileSync(input, JSON.stringify({ ...sandbox, packageRoot, source, modelId }));
     const child = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), fileURLToPath(new URL('./multi-protocol-runner.ts', import.meta.url)), input], { cwd: sandbox.cwd, env: childEnvironment(sandbox), encoding: 'utf8', timeout: 45000, windowsHide: true });
     writeFileSync(join(sandbox.root, 'result.log'), child.stdout + child.stderr);
     assert.equal(child.status, 0, child.stderr + child.stdout);

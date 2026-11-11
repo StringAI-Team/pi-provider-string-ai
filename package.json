@@ -31,6 +31,9 @@
     "src/deepseek-responses.ts",
     "src/index.ts",
     "src/model-selection.ts",
+    "src/model-profiles.ts",
+    "src/model-registry.ts",
+    "src/model-diagnostics.ts",
     "src/provider.ts",
     "README.md",
     "CHANGELOG.md"

@@ -25,7 +25,7 @@ test('P2: compat rejects unknown fields, opposite values, and mismatched protoco
     assert.deepEqual(parseConfig({ version: 1, models: [{ ...profile, api, compat: { [key]: expected } }] }).models[0].compat, { [key]: expected });
   }
   invalid('openai-completions', {});
-  assert.throws(() => parseConfig({ version: 1, models: [{ ...profile, thinkingLevelMap: { high: 'high' } }] }), /配置无效/);
+  assert.throws(() => parseConfig({ version: 1, models: [{ ...profile, reasoning: true, thinkingLevelMap: { invalid: 'high' } }] }), /配置无效/);
 });
 
 test('P2: omitted declarations retain defaults and never infer from model prefixes', () => {

@@ -90,7 +90,8 @@ test('S02 状态只统计本Provider并显示未知和参考模板数', async ()
     const message = notices.at(-1)!.message;
     assert.match(message, /认证已解析.*不代表服务端验证成功/);
     assert.match(message, /可用模型 1/);
-    assert.match(message, /目录模型 2/);
+    assert.match(message, /目录模型 5/);
+    assert.match(message, /已匹配模型 2/);
     assert.match(message, /未知模型 3/);
     assert.match(message, /Pi参考模板 2/);
     assert.match(message, /Pi上游参考能力\/估算费用，非String分组实际账单/);
@@ -187,6 +188,22 @@ test('S04 状态展示安全错误分类且未知错误码不回显', async () =
 });
 
 const emptyStatus: Status = { configured: false, modelCount: 0, unknownCount: 0, stale: false };
+
+test('model diagnostic command is read-only and supports exact ID queries', async () => {
+  await withExtension(async ({ command, notices, provider, registry }) => {
+    registry.refresh = async () => { assert.fail('diagnostics must not refresh'); };
+    provider.getModelDiagnostics = () => ({ registryVersion: 'fixture', entries: [
+      { id: 'unknown-fixture', reason: 'missing_profile' },
+      { id: 'known-fixture', source: 'plugin-reference' },
+    ] });
+    await command('string-ai-models', '');
+    assert.match(notices.at(-1)!.message, /unknown-fixture.*缺少能力档案/);
+    assert.match(notices.at(-1)!.message, /known-fixture.*插件参考/);
+    await command('string-ai-models', ' known-fixture ');
+    assert.doesNotMatch(notices.at(-1)!.message, /unknown-fixture/);
+    assert.match(notices.at(-1)!.message, /known-fixture/);
+  });
+});
 
 async function withExtension(run: (fixture: {
   command(name: string, args?: string): Promise<void>;

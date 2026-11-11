@@ -7,7 +7,8 @@ import { multiProtocolServer, multiKey, multiText } from '../helpers/multi-proto
 import { allowFixturePort, blockedConnections } from './network-guard.mjs';
 
 const input = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const reference = getBuiltinModels(input.source).find((m) => m.type === undefined || m.type === 'chat');
+const reference = input.modelId ? { id: input.modelId, api: 'anthropic-messages' }
+  : getBuiltinModels(input.source).find((m) => m.type === undefined || m.type === 'chat');
 assert.ok(reference);
 const api = input.api ?? reference.api;
 const server = await multiProtocolServer(api, reference.id); allowFixturePort(server.port);

@@ -9,6 +9,95 @@ const response = async (url: string | URL | Request) => Response.json(String(url
   : { object: 'sub2api.key_pricing', schema_version: 1, currency: 'USD', unit: 'per_million_tokens', observed_at, effective_rate_multiplier: 1.2,
     data: [{ id: 'fixture-model', available: true, billing_mode: 'tokens', estimated: true, input: 8, output: 16, cache_read: null, cache_write: null }] });
 
+test('each new account 401 revokes a recovered catalog and blocks both request entry points', async () => {
+  const f = await fixture();
+  try {
+    await f.setKey('fixture-repeated-401');
+    for (let round = 0; round < 3; round++) {
+      await f.models.refresh({ allowNetwork: true });
+      const model = f.provider.getModels()[0];
+      assert.ok(model, `round ${round}: explicit catalog refresh recovers models`);
+      await f.provider.account.refresh([model.id], async () => new Response('{}', { status: 401 }));
+      assert.deepEqual(f.provider.getModels(), [], `round ${round}: a new 401 must revoke again`);
+      assert.equal(f.provider.getModelDiagnostics(), undefined);
+      assert.equal(f.provider.getStatus().lastError?.code, 'auth');
+      assert.throws(() => f.provider.validateRequest(model, { apiKey: 'fixture-repeated-401' }));
+      let sends = 0;
+      const fetch = async () => { sends++; return new Response('{}', { status: 400 }); };
+      for (const method of ['complete', 'completeSimple'] as const) {
+        const result = await f.models[method](model, { messages: [] }, { fetch });
+        assert.equal(result.stopReason, 'error');
+      }
+      assert.equal(sends, 0, 'revoked models must not reach even the injected transport');
+    }
+  } finally { await f.close(); }
+});
+
+test('new account 401 cancels in-flight catalog recovery even when the previous 401 remains visible', async () => {
+  const f = await fixture();
+  let held: import('node:http').ServerResponse | undefined;
+  try {
+    await f.setKey('fixture-repeated-401');
+    await f.models.refresh({ allowNetwork: true });
+    await f.provider.account.refresh([], async () => new Response('{}', { status: 401 }));
+    let started!: () => void;
+    const requested = new Promise<void>((resolve) => { started = resolve; });
+    f.state.handler = (_req, res) => { held = res; started(); };
+    const pending = f.provider.refreshModels!(refreshContext('fixture-repeated-401').context);
+    const outcome = pending.then(() => undefined, (error: unknown) => error);
+    await requested;
+    await f.provider.account.refresh([], async () => new Response('{}', { status: 401 }));
+    held!.writeHead(200, { 'content-type': 'application/json' });
+    held!.end(JSON.stringify({ data: f.state.data }));
+    const failure = await outcome;
+    assert.ok(failure instanceof CatalogError);
+    assert.equal(failure.code, 'cancelled');
+    assert.deepEqual(f.provider.getModels(), []);
+    assert.equal(f.provider.getModelDiagnostics(), undefined);
+  } finally { held?.destroy(); await f.close(); }
+});
+
+test('old account error notifications do not revoke a newly confirmed catalog', async () => {
+  const f = await fixture();
+  try {
+    await f.setKey('fixture-repeated-401');
+    await f.models.refresh({ allowNetwork: true });
+    await f.provider.account.refresh([], async () => new Response('{}', { status: 401 }));
+    await f.models.refresh({ allowNetwork: true });
+    f.provider.account.revokePricing();
+    assert.equal(f.provider.getModels().length, 1);
+    assert.equal(f.provider.getStatus().lastError, undefined);
+    await f.provider.account.refresh([], response);
+    assert.equal(f.provider.getModels().length, 1);
+  } finally { await f.close(); }
+});
+
+test('a repeated 401 invalidates an in-flight payload even after another successful catalog refresh', async () => {
+  const f = await fixture();
+  try {
+    await f.setKey('fixture-repeated-401');
+    await f.models.refresh({ allowNetwork: true });
+    await f.provider.account.refresh([], async () => new Response('{}', { status: 401 }));
+    await f.models.refresh({ allowNetwork: true });
+    const model = f.provider.getModels()[0];
+    let callbacks = 0;
+    let sends = 0;
+    const result = await f.models.completeSimple(model, { messages: [] }, {
+      onPayload: async () => {
+        callbacks++;
+        await f.provider.account.refresh([], async () => new Response('{}', { status: 401 }));
+        await f.models.refresh({ allowNetwork: true });
+      },
+      fetch: async () => { sends++; return new Response('{}', { status: 400 }); },
+    });
+    assert.equal(callbacks, 1);
+    assert.equal(f.provider.getModels().length, 1, 'a fresh request may use the recovered catalog');
+    assert.equal(result.stopReason, 'error');
+    assert.equal(sends, 0, 'the old payload cannot revive across revoke-and-recover');
+    assert.match(result.errorMessage ?? '', /身份在发送前改变/);
+  } finally { await f.close(); }
+});
+
 test('Provider装饰名称不改变精确ID/协议/端点/能力/参考cost，身份切换销毁标签', async () => {
   const f = await fixture();
   try {
