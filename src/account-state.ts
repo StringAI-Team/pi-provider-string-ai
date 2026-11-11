@@ -35,6 +35,8 @@ export class AccountState {
   private generation = 0;
   private identityVersion = 0;
   private pricingVersion = 0;
+  private authRevocationVersion = 0;
+  getAuthRevocationVersion(): number { return this.authRevocationVersion; }
   authGuard(): (key: string | undefined) => boolean {
     const version = this.identityVersion; const keyBefore = this.key; const endpointBefore = this.endpoint;
     return (key) => this.key === key && (this.identityVersion === version
@@ -56,6 +58,7 @@ export class AccountState {
   cancel(): void { this.generation++; this.controller?.abort(); this.controller = undefined; }
   clear(error?: AccountIssue): void {
     this.cancel(); this.data = empty();
+    if (error === 'auth') this.authRevocationVersion++;
     if (error) for (const slot of Object.values(this.data)) slot.error = error;
     this.emit();
   }
@@ -93,8 +96,8 @@ export class AccountState {
         // 旧价卡响应不能覆盖撤销；401仍代表整个身份失效。
         if (code !== 'auth' && !currentPrice(name)) return;
         if (code === 'auth') {
-          this.cancel(); this.data = empty();
-          for (const slot of Object.values(this.data)) slot.error = code;
+          this.clear('auth');
+          return;
         } else if (code === 'permission') {
           // 独立接口的权限拒绝只清除该槽位；无分组不能抹掉允许查询的钱包。
           this.data[name] = { stale: false, error: code };

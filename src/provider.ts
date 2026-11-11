@@ -9,18 +9,21 @@ import {
   type StreamOptions,
   type RefreshModelsContext,
 } from '@earendil-works/pi-ai';
-import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import { openAIResponsesApi, anthropicMessagesApi, openAICompletionsApi } from '@earendil-works/pi-ai/compat';
 import { normalizeBaseUrl, type StringAiConfig, type StringAiApi } from './config.js';
 import { CatalogError, discoverModels } from './catalog.js';
 import { AccountState } from './account-state.js';
-import { deepSeekResponseProfiles } from './deepseek-responses.js';
+import { modelRegistryFingerprint, resolveModelCatalog, type ModelDiagnostics } from './model-registry.js';
 
 /** 最近一次认证解析与目录检查的脱敏快照；不主动读环境或联网。 */
 export interface StringAiStatus {
   configured: boolean;
   modelCount: number;
   referenceModelCount?: number;
+  catalogCount?: number;
+  pluginReferenceModelCount?: number;
+  stringProfileModelCount?: number;
+  explicitModelCount?: number;
   unknownCount: number;
   stale: boolean;
   checkedAt?: number;
@@ -32,11 +35,12 @@ export interface StringAiProvider extends Provider<StringAiApi> {
   /** 宿主撤销后本实例永久失效；只能重启新 runtime。 */
   deactivate(): void;
   /** 配置/实现/登录策略兼容性；只在同一宿主 registry 内复用，不缓存凭据。 */
-  canReuse(config: StringAiConfig, fixedIdentity: boolean, implementation: string, identity?: string): boolean;
+  canReuse(config: StringAiConfig, fixedIdentity: boolean, implementation: string, identity?: string, registry?: string): boolean;
   setAccountEndpoint(baseUrl: string | undefined): void;
   /** 本地宿主在组合分发前等待；热目录同步校验，冷目录异步确认，不能替代发送终检。 */
   validateRequest(model: Model<Api>, options?: StreamOptions): void | Promise<void>;
   getStatus(): StringAiStatus;
+  getModelDiagnostics(): ModelDiagnostics | undefined;
   /** 仅在有效目录发布后通知插件；监听器不能阻塞或改变刷新结果。 */
   onCatalogReady(listener: () => void): () => void;
 }
@@ -58,6 +62,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
     };
   const compatibility = canonicalConfig(config);
   const implementation = createStringAiProvider.toString();
+  const registryFingerprint = modelRegistryFingerprint();
   const account = new AccountState(config.timeoutMs);
   account.identify(undefined, config.baseUrl);
   const catalogListeners = new Set<() => void>();
@@ -105,6 +110,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
     (credential === undefined ||
       (credential.type === 'api_key' && (!credential.key || credential.key === catalogKey)));
   let models: Model<StringAiApi>[] = [];
+  let diagnostics: ModelDiagnostics | undefined;
   let xaiReferenceIds = new Set<string>();
   let hasCatalog = false;
   let autoConfirm = true;
@@ -112,15 +118,15 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
     unknownCount: 0,
     stale: false,
   };
-  let accountAuthRevoked = false;
+  let accountAuthRevocation = account.getAuthRevocationVersion();
   account.onChange(() => {
-    const revoked = Object.values(account.snapshot()).some((slot) => slot.error === 'auth');
-    if (revoked === accountAuthRevoked) return;
-    accountAuthRevoked = revoked;
-    if (!revoked) return;
+    const revocation = account.getAuthRevocationVersion();
+    if (revocation === accountAuthRevocation) return;
+    accountAuthRevocation = revocation;
     // 账户401同样撤销当前身份授权，迟到目录响应不得覆盖撤销。
     generation++; invalidateIdentity(); autoConfirm = false;
     models = []; xaiReferenceIds.clear(); hasCatalog = false;
+    diagnostics = undefined;
     status = { unknownCount: 0, stale: false, lastError: { code: 'auth', status: 401 } };
   });
   // 环境凭据由宿主AuthContext解析；不能另读process.env破坏测试/浏览器隔离。
@@ -149,6 +155,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
           if (resolvedKey !== undefined) autoConfirm = false;
           // 身份变化即销毁旧目录，不能切回旧身份后复活先前的授权快照。
           models = [];
+          diagnostics = undefined;
           xaiReferenceIds.clear();
           hasCatalog = false;
           catalogKey = undefined;
@@ -320,6 +327,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
           account.identify(resolvedKey, endpoint);
           if (catalogEndpoint !== baseUrl || (key && catalogKey !== key)) {
             models = [];
+            diagnostics = undefined;
             xaiReferenceIds.clear();
             hasCatalog = false;
             status = { unknownCount: 0, stale: false };
@@ -342,6 +350,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
             if (failure.code === 'auth') account.clear();
             else account.revokePricing();
             models = [];
+            diagnostics = undefined;
             xaiReferenceIds.clear();
             hasCatalog = false;
           }
@@ -357,82 +366,16 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
         });
         throw failure;
       }
-      const profiles = new Map(config.models.map((profile) => [profile.id, profile]));
-      for (const profile of deepSeekResponseProfiles) {
-        if (!profiles.has(profile.id)) profiles.set(profile.id, profile);
-      }
-      const discoveredXaiIds = new Set<string>();
-      const discovered: Model<StringAiApi>[] = catalog.flatMap(({ id }) => {
-        const profile = profiles.get(id);
-        if (!profile) {
-          const sources = config.useBuiltinModels ? ['openai', 'anthropic', 'xai'] as const
-            : config.useBuiltinOpenAIModels ? ['openai'] as const : [];
-          // 只接受精确且无歧义的参考；名称前缀和 owned_by 不作为能力证据。
-          const matches = sources.flatMap((source) => getBuiltinModels(source).filter((item) =>
-            item.id === id && ['openai-responses', 'anthropic-messages', 'openai-completions'].includes(item.api)
-            && (item.type === undefined || item.type === 'chat')));
-          const reference = matches.length === 1 ? matches[0] : undefined;
-          if (!reference) return [];
-          if (reference.provider === 'xai') discoveredXaiIds.add(id);
-          // 仅保留请求所必需的推理语义及明确的能力限制，不继承扩展能力。
-          const messageCompat = (reference as Model<'anthropic-messages'>).compat;
-          const responseCompat = (reference as Model<'openai-responses'>).compat;
-          const compat = {
-            ...(reference.api === 'anthropic-messages' && messageCompat?.forceAdaptiveThinking === true
-              ? { forceAdaptiveThinking: true } : {}),
-            ...(reference.api === 'anthropic-messages' && messageCompat?.supportsTemperature === false
-              ? { supportsTemperature: false } : {}),
-            ...(reference.api === 'openai-responses' && responseCompat?.supportsLongCacheRetention === false
-              ? { supportsLongCacheRetention: false } : {}),
-          };
-          // 白名单复制，不能继承官方端点、认证、采样、fallback 或会话扩展。
-          const {
-            name,
-            contextWindow,
-            maxTokens,
-            reasoning,
-            input,
-            cost,
-            thinkingLevelMap,
-            inputLimits,
-          } = reference;
-          return [
-            structuredClone({
-              id,
-              name: `${name}（Pi参考）`,
-              contextWindow,
-              maxTokens,
-              reasoning,
-              input,
-              cost,
-              ...(thinkingLevelMap === undefined ? {} : { thinkingLevelMap }),
-              ...(inputLimits === undefined ? {} : { inputLimits }),
-              ...(Object.keys(compat).length === 0 ? {} : { compat }),
-              api: reference.api as StringAiApi,
-              provider: 'string-ai',
-              // Anthropic SDK 自行追加 /v1/messages，其他适配器追加相对 /responses。
-              baseUrl: reference.api === 'anthropic-messages' ? baseUrl.slice(0, -3) : baseUrl,
-            }),
-          ];
-        }
-        const { evidence: _evidence, api = 'openai-responses', ...capabilities } = profile;
-        return [
-          {
-            ...capabilities,
-            api,
-            provider: 'string-ai',
-            baseUrl: api === 'anthropic-messages' ? baseUrl.slice(0, -3) : baseUrl,
-          },
-        ];
-      });
+      const discovered = resolveModelCatalog(catalog, config, baseUrl);
       const published = await publish(() => {
         catalogKey = key;
         catalogEndpoint = baseUrl;
-        models = discovered;
-        xaiReferenceIds = discoveredXaiIds;
+        models = discovered.models;
+        diagnostics = discovered.diagnostics;
+        xaiReferenceIds = discovered.xaiReferenceIds;
         hasCatalog = true;
         status = {
-          unknownCount: catalog.length - discovered.length,
+          unknownCount: catalog.length - discovered.models.length,
           stale: false,
           checkedAt: Date.now(),
         };
@@ -512,12 +455,13 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
   });
   return {
     ...provider,
-    canReuse: (next, fixed, source, identity) => !deactivated && fixed === fixedIdentity && (!fixed || (!!fixedIdentityId && identity === fixedIdentityId))
-      && source === implementation && canonicalConfig(next) === compatibility,
+    canReuse: (next, fixed, source, identity, registry = modelRegistryFingerprint()) => !deactivated && fixed === fixedIdentity && (!fixed || (!!fixedIdentityId && identity === fixedIdentityId))
+      && source === implementation && registry === registryFingerprint && canonicalConfig(next) === compatibility,
     validateRequest,
     deactivate: () => {
       deactivated = true; generation++; authGeneration++; invalidateIdentity(); autoConfirm = false;
       models = []; xaiReferenceIds.clear(); hasCatalog = false; resolvedKey = undefined;
+      diagnostics = undefined;
       catalogKey = undefined; catalogEndpoint = undefined; account.identify(undefined, undefined);
       catalogListeners.clear();
     },
@@ -526,6 +470,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
       const next = baseUrl ? normalizeBaseUrl(baseUrl, config.allowInsecureLocalhost) : undefined;
       if (next === endpoint) return;
       generation++; invalidateIdentity(); autoConfirm = false; endpoint = next; models = []; xaiReferenceIds.clear(); hasCatalog = false;
+      diagnostics = undefined;
       catalogKey = undefined; catalogEndpoint = undefined; status = { unknownCount: 0, stale: false };
       account.identify(resolvedKey, endpoint);
     },
@@ -535,18 +480,23 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
     filterModels: (items, credential) => (allowed(credential) ? items.filter(knownModel) : []),
     filterAllModels: (items, credential) =>
       allowed(credential) ? items.filter(knownModel) : [],
+    getModelDiagnostics: () => visible() && diagnostics ? structuredClone(diagnostics) : undefined,
     getStatus: () => ({
       configured: Boolean(endpoint && resolvedKey),
       modelCount: visible() ? models.length : 0,
       ...((config.useBuiltinModels || config.useBuiltinOpenAIModels)
         ? {
             referenceModelCount: visible()
-              ? models.filter(
-                  (model) => !config.models.some((profile) => profile.id === model.id),
-                ).length
+              ? diagnostics?.entries.filter((entry) => entry.source === 'pi-reference').length ?? 0
               : 0,
           }
         : {}),
+      ...(visible() && diagnostics ? {
+        catalogCount: diagnostics.entries.length,
+        pluginReferenceModelCount: diagnostics.entries.filter((entry) => entry.source === 'plugin-reference').length,
+        stringProfileModelCount: diagnostics.entries.filter((entry) => entry.source === 'string-profile').length,
+        explicitModelCount: diagnostics.entries.filter((entry) => entry.source === 'config').length,
+      } : {}),
       ...(visible() ? structuredClone(status) : { unknownCount: 0, stale: false }),
     }),
     refreshModels: (context) => {

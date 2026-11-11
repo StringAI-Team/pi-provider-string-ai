@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 // 父进程不加载用户配置；只有隔离子进程导入 Pi 宿主。
@@ -30,17 +30,14 @@ for (const path of files) {
   assert.ok(!path.split('/').some((part) => ['node_modules', '..', '.', '.git'].includes(part)), `Unsafe package path: ${path}`);
 }
 for (const required of ['package.json', 'README.md', 'CHANGELOG.md', 'src/index.ts']) assert.ok(files.includes(required), `Required package entry missing: ${required}`);
-const sourceFiles = [];
-function scanSource(directory) {
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    assert.ok(!entry.isSymbolicLink(), `Source symlink not allowed: ${path}`);
-    if (entry.isDirectory()) scanSource(path);
-    else if (entry.isFile()) sourceFiles.push(relative(repository, path).split(sep).join('/'));
-  }
+// Honor the release allowlist; unfinished launcher files must not enter the package.
+const releaseManifest = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8'));
+const sourceFiles = releaseManifest.files.filter((path) => path.startsWith('src/'));
+for (const path of sourceFiles) {
+  assert.ok(/^src\/[a-z0-9-]+\.ts$/.test(path), `Unexpected source allowlist entry: ${path}`);
+  assert.ok(lstatSync(join(repository, path)).isFile(), `Source must be a regular file: ${path}`);
 }
-scanSource(join(repository, 'src'));
-assert.deepEqual(files.filter((path) => path.startsWith('src/')), sourceFiles.sort(), 'All final src files must be included');
+assert.deepEqual(files.filter((path) => path.startsWith('src/')), sourceFiles.sort(), 'All release source files must be included');
 const archiveName = metadata[0].filename;
 assert.equal(archiveName, archiveName.split(/[\\/]/).at(-1));
 const archivePath = join(sandbox.root, archiveName);
@@ -103,7 +100,7 @@ const multiProtocol = spawnSync(process.execPath, ['--import', import.meta.resol
 });
 writeFileSync(join(sandbox.root, 'multi-protocol.log'), (multiProtocol.stdout ?? '') + (multiProtocol.stderr ?? ''));
 assert.equal(multiProtocol.status, 0, `Packed multi-protocol integration failed: ${multiProtocol.stderr}\n${multiProtocol.stdout}`);
-assert.match(multiProtocol.stdout, /^# tests 3$/m);
-assert.match(multiProtocol.stdout, /^# pass 3$/m);
+assert.match(multiProtocol.stdout, /^# tests 4$/m);
+assert.match(multiProtocol.stdout, /^# pass 4$/m);
 assert.match(multiProtocol.stdout, /^# fail 0$/m);
-console.log(JSON.stringify({ result: 'PASS: packed multi-protocol manifest + file tool loop', cases: 3 }));
+console.log(JSON.stringify({ result: 'PASS: packed multi-protocol manifest + file tool loop', cases: 4 }));

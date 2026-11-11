@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ModelInputLimits, ThinkingLevelMap } from '@earendil-works/pi-ai';
 
 export type StringAiApi = 'openai-responses' | 'anthropic-messages' | 'openai-completions';
 
@@ -15,6 +16,8 @@ export interface ModelProfile {
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;
+  thinkingLevelMap?: ThinkingLevelMap;
+  inputLimits?: ModelInputLimits;
   input: ('text' | 'image')[];
   cost: {
     input: number;
@@ -154,7 +157,7 @@ function parseProfile(raw: unknown): ModelProfile {
     'cost',
     'evidence',
   ];
-  knownFields(value, [...fields, 'api', 'compat']);
+  knownFields(value, [...fields, 'api', 'compat', 'thinkingLevelMap', 'inputLimits']);
   if (value.api !== undefined && !['openai-responses', 'anthropic-messages', 'openai-completions'].includes(value.api as string)) invalidConfig();
   if (Object.hasOwn(value, 'compat')) {
     const compat = object(value.compat);
@@ -218,6 +221,39 @@ function parseProfile(raw: unknown): ModelProfile {
     typeof value.reasoning !== 'boolean'
   )
     invalidConfig();
+  if (Object.hasOwn(value, 'thinkingLevelMap')) {
+    if (!value.reasoning) invalidConfig();
+    const levels = object(value.thinkingLevelMap);
+    knownFields(levels, ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+    for (const mapped of Object.values(levels)) {
+      if (mapped !== null && (typeof mapped !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(mapped)))
+        invalidConfig();
+    }
+  }
+  if (Object.hasOwn(value, 'inputLimits')) {
+    const limits = object(value.inputLimits);
+    knownFields(limits, ['maxRequestBytes', 'images']);
+    const positiveIntegers = (record: Record<string, unknown>, keys: string[]) => {
+      for (const key of keys) {
+        if (Object.hasOwn(record, key) && (typeof record[key] !== 'number'
+          || !Number.isSafeInteger(record[key]) || (record[key] as number) <= 0)) invalidConfig();
+      }
+    };
+    positiveIntegers(limits, ['maxRequestBytes']);
+    if (Object.hasOwn(limits, 'images')) {
+      if (!value.input.includes('image')) invalidConfig();
+      const images = object(limits.images);
+      knownFields(images, ['maxPerMessage', 'maxPerRequest', 'resize']);
+      positiveIntegers(images, ['maxPerMessage', 'maxPerRequest']);
+      if (Object.hasOwn(images, 'resize')) {
+        const resize = object(images.resize);
+        const keys = ['maxWidth', 'maxHeight', 'maxBytes', 'jpegQuality'];
+        knownFields(resize, keys);
+        positiveIntegers(resize, keys);
+        if (typeof resize.jpegQuality === 'number' && resize.jpegQuality > 100) invalidConfig();
+      }
+    }
+  }
   return value as unknown as ModelProfile;
 }
 
