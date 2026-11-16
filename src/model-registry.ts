@@ -1,10 +1,10 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import type { ModelProfile, StringAiApi, StringAiConfig } from './config.js';
-import { getBundledModelProfiles, MODEL_REGISTRY_VERSION } from './model-profiles.js';
+import { getBundledModelProfiles, getModelCoverageGaps, MODEL_REGISTRY_VERSION } from './model-profiles.js';
 
 export type ModelSource = 'config' | 'string-profile' | 'plugin-reference' | 'pi-reference';
-export type ModelRejection = 'missing_profile' | 'reference_disabled' | 'ambiguous_reference' | 'unsupported_api' | 'unsupported_type';
+export type ModelRejection = 'missing_profile' | 'unverified_capabilities' | 'reference_disabled' | 'ambiguous_reference' | 'unsupported_api' | 'unsupported_type';
 export type ModelDiagnostic = { id: string } & (
   { source: ModelSource; reason?: never } | { source?: never; reason: ModelRejection }
 );
@@ -24,6 +24,9 @@ export function resolveModelCatalog(
   const sources = config.useBuiltinModels ? ['openai', 'anthropic', 'xai'] as const
     : config.useBuiltinOpenAIModels ? ['openai'] as const : [];
   const enabled = new Set<string>(sources);
+  // Additional families are reviewed exact bundled profiles, not arbitrary host fallbacks.
+  if (config.useBuiltinModels) for (const source of ['zai', 'moonshotai', 'google']) enabled.add(source);
+  const coverageGaps = getModelCoverageGaps();
   const references = new Map<string, Model<Api>[]>();
   const disabledIds = new Set<string>();
   for (const source of ['openai', 'anthropic', 'xai'] as const) {
@@ -64,7 +67,8 @@ export function resolveModelCatalog(
       const reason: ModelRejection = matches.length > 1 ? 'ambiguous_reference'
         : chat.length > 0 ? 'unsupported_api'
         : candidates.length > 0 ? 'unsupported_type'
-        : (local?.referenceProvider || disabledIds.has(id)) ? 'reference_disabled' : 'missing_profile';
+        : (local?.referenceProvider || disabledIds.has(id)) ? 'reference_disabled'
+        : Object.hasOwn(coverageGaps, id) ? coverageGaps[id] : 'missing_profile';
       entries.push({ id, reason });
       continue;
     }
@@ -96,5 +100,5 @@ export function resolveModelCatalog(
 
 /** Imported registry edits must invalidate shared-provider reuse on reload too. */
 export function modelRegistryFingerprint(): string {
-  return JSON.stringify([MODEL_REGISTRY_VERSION, getBundledModelProfiles(), resolveModelCatalog.toString()]);
+  return JSON.stringify([MODEL_REGISTRY_VERSION, getBundledModelProfiles(), getModelCoverageGaps(), resolveModelCatalog.toString()]);
 }

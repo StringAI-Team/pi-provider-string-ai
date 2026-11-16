@@ -18,7 +18,8 @@ assert manifest["version"] == lock["version"] == lock["packages"][""]["version"]
 expected = {"package.json", "README.md", "CHANGELOG.md", "src/account-api.ts",
             "src/account-state.ts", "src/account-ui.ts", "src/catalog.ts", "src/config.ts",
             "src/deepseek-responses.ts", "src/index.ts", "src/model-selection.ts", "src/provider.ts",
-            "src/model-profiles.ts", "src/model-registry.ts", "src/model-diagnostics.ts"}
+            "src/model-profiles.ts", "src/model-registry.ts", "src/model-diagnostics.ts",
+            "src/saved-key-login.ts", "src/profiles.ts", "src/secret-store.ts", "src/secret-store.ps1"}
 assert set(manifest["files"]) | {"package.json"} == expected, "release allowlist changed"
 assert manifest["pi"]["extensions"] == ["./src/index.ts"]
 assert "bin" not in manifest, "launcher is not in this release"

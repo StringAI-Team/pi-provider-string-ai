@@ -1,0 +1,421 @@
+diff --git a/packages/backend/src/settings/settings.ts b/packages/backend/src/settings/settings.ts
+index d6b1ace..18803d2 100644
+--- a/packages/backend/src/settings/settings.ts
++++ b/packages/backend/src/settings/settings.ts
+@@ -202,8 +202,12 @@ export class SettingsService {
+ 				force: true,
+ 				signal: AbortSignal.timeout(NETWORK_REFRESH_TIMEOUT_MS),
+ 			});
+-			if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
+ 			this.onNetworkRefresh?.(result);
++			if (result.aborted) throw new Error("刷新模型目录超时，请检查网络后重试");
++			// Provider errors are not an empty successful catalog; never echo raw errors or credentials.
++			if (result.errors.size > 0) {
++				throw new Error(`模型目录确认失败（${result.errors.size} 个 provider），请检查凭证、权限或网络后重试`);
++			}
+ 		} else {
+ 			// 默认纯本地：内置目录 + models-store.json 缓存（refresh 的 allowNetwork 缺省为 true，必须显式关）
+ 			await this.refreshModels(runtime, { allowNetwork: false });
+diff --git a/packages/desktop/src/renderer/src/stores/provider-login.ts b/packages/desktop/src/renderer/src/stores/provider-login.ts
+index a8bb76e..7aa4cae 100644
+--- a/packages/desktop/src/renderer/src/stores/provider-login.ts
++++ b/packages/desktop/src/renderer/src/stores/provider-login.ts
+@@ -103,7 +103,7 @@ export const useProviderLoginStore = create<ProviderLoginStore>((set, get) => ({
+ 			if (result.ok) {
+ 				set({ login: null });
+ 				// 凭证已持久化并同步运行时：刷新 provider 徽章 + 模型选择器
+-				await useSettingsStore.getState().refreshAfterMutation("provider");
++				await useSettingsStore.getState().refreshAfterMutation("provider", true);
+ 			} else if (result.cancelled) {
+ 				set({ login: null });
+ 			} else {
+diff --git a/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts b/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts
+index 49abb29..326548d 100644
+--- a/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts
++++ b/packages/desktop/src/renderer/src/stores/settings-catalog.test.ts
+@@ -93,6 +93,146 @@ const coldCalls = () => api.listProviders.mock.calls.map((call) => call[0]?.opti
+ 
+ let store: typeof import("./settings").useSettingsStore;
+ 
++describe("credential catalog confirmation", () => {
++	it("clears revoked identity even when both local and online reads fail", async () => {
++		store.setState({ providers: providers("old-key"), testResults: { "string-ai": { ok: true } } });
++		api.listProviders.mockRejectedValue(new Error("catalog unavailable"));
++		await store.getState().saveKey("string-ai", "synthetic-new");
++		expect(store.getState().providers).toEqual([]);
++		expect(store.getState().testResults).toEqual({});
++		expect(coldCalls()).toEqual([false, true]);
++		expect(store.getState().error).toBe("catalog unavailable");
++	});
++	it.each([true, false])("local reads cannot eclipse automatic confirmation: localFirst=%s", async (localFirst) => {
++		const online = deferred<ProviderInfo[]>();
++		const local = deferred<ProviderInfo[]>();
++		let locals = 0;
++		api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) =>
++			arg?.options?.forceNetwork ? online.promise : (++locals === 1 ? Promise.resolve([]) : local.promise),
++		);
++		const save = store.getState().saveKey("string-ai", "synthetic-new");
++		await vi.waitFor(() => expect(coldCalls()).toEqual([false, true]));
++		const panel = store.getState().refresh();
++		if (localFirst) { local.resolve([]); await panel; }
++		online.resolve(providers("confirmed"));
++		await save;
++		if (!localFirst) { local.resolve([]); await panel; }
++		expect(store.getState().providers.map((p) => p.id)).toEqual(["confirmed"]);
++		expect(api.loadModels).toHaveBeenCalledTimes(2);
++		expect(store.getState().refreshing).toBe(false);
++	});
++	it("a panel read cannot hide a failed credential confirmation", async () => {
++		const online = deferred<ProviderInfo[]>();
++		api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) =>
++			arg?.options?.forceNetwork ? online.promise : Promise.resolve([]),
++		);
++		const save = store.getState().saveKey("string-ai", "synthetic-new");
++		await vi.waitFor(() => expect(coldCalls()).toEqual([false, true]));
++		await store.getState().refresh();
++		online.reject(new Error("confirmation failed"));
++		await save;
++		expect(store.getState().error).toBe("confirmation failed");
++		expect(store.getState().providers).toEqual([]);
++	});
++	it("a superseded save must not launch another confirmation after a newer save completes", async () => {
++		const held = deferred<ProviderInfo[]>();
++		let locals = 0;
++		api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) => {
++			if (arg?.options?.forceNetwork) return Promise.resolve(providers("current"));
++			return ++locals === 1 ? held.promise : Promise.resolve([]);
++		});
++		const first = store.getState().saveKey("string-ai", "synthetic-first");
++		await vi.waitFor(() => expect(locals).toBe(1));
++		await store.getState().saveKey("string-ai", "synthetic-second");
++		expect(coldCalls().filter(Boolean)).toHaveLength(1);
++		held.resolve(providers("obsolete"));
++		await first;
++		expect(coldCalls().filter(Boolean)).toHaveLength(1);
++		expect(store.getState().providers.map((p) => p.id)).toEqual(["current"]);
++	});
++	it("credential removal supersedes an unfinished automatic confirmation", async () => {
++		const held = deferred<ProviderInfo[]>();
++		let locals = 0;
++		api.listProviders.mockImplementation(() => ++locals === 1 ? held.promise : Promise.resolve([]));
++		const save = store.getState().saveKey("string-ai", "synthetic-first");
++		await vi.waitFor(() => expect(locals).toBe(1));
++		await store.getState().removeCredential("string-ai");
++		held.resolve(providers("obsolete"));
++		await save;
++		expect(coldCalls().filter(Boolean)).toHaveLength(0);
++		expect(store.getState().providers).toEqual([]);
++	});
++	it("remote credential confirmation stays in its own environment", async () => {
++		remoteFixture.api = { ...api, saveApiKey: vi.fn().mockResolvedValue(undefined), listProviders: vi.fn().mockResolvedValue(providers("remote")) };
++		const { getSettingsStore } = await import("./settings");
++		const remote = getSettingsStore({ kind: "ssh", connectionId: "catalog-fixture", environmentId: "fixture-env" });
++		await remote.getState().saveKey("string-ai", "synthetic-remote");
++		expect(api.saveApiKey).not.toHaveBeenCalled();
++		expect(api.listProviders).not.toHaveBeenCalled();
++		expect(remoteFixture.api.listProviders.mock.calls.map((call) => call[0]?.options?.forceNetwork === true)).toEqual([false, true]);
++		expect(remote.getState().providers.map((p) => p.id)).toEqual(["remote"]);
++		expect(store.getState().providers).toEqual([]);
++	});
++	it("automatically confirms a saved key after clearing its previous catalog", async () => {
++		const online = deferred<ProviderInfo[]>();
++		api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) =>
++			arg?.options?.forceNetwork ? online.promise : Promise.resolve([]),
++		);
++		store.setState({ providers: providers("old-key") });
++		const save = store.getState().saveKey("string-ai", "synthetic-new");
++		await vi.waitFor(() => expect(coldCalls()).toEqual([false, true]));
++		expect(store.getState().providers).toEqual([]);
++		expect(api.loadModels).toHaveBeenCalledTimes(1);
++		expect(store.getState().refreshing).toBe(true);
++		online.resolve(providers("new-key"));
++		await save;
++		expect(store.getState().providers.map((p) => p.id)).toEqual(["new-key"]);
++		expect(api.loadModels).toHaveBeenCalledTimes(2);
++		expect(store.getState().refreshing).toBe(false);
++	});
++	it("does not reuse online work from before credential mutation", async () => {
++		const old = deferred<ProviderInfo[]>();
++		const current = deferred<ProviderInfo[]>();
++		let networkCalls = 0;
++		api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) =>
++			arg?.options?.forceNetwork ? (++networkCalls === 1 ? old.promise : current.promise) : Promise.resolve([]),
++		);
++		const initial = store.getState().refreshProvidersFromNetwork();
++		const save = store.getState().saveKey("string-ai", "synthetic-new");
++		await vi.waitFor(() => expect(networkCalls).toBe(2));
++		old.resolve(providers("old-key"));
++		await initial;
++		expect(store.getState().providers).toEqual([]);
++		expect(store.getState().refreshing).toBe(true);
++		const shared = store.getState().refreshProvidersFromNetwork();
++		expect(networkCalls).toBe(2);
++		current.resolve(providers("new-key"));
++		await Promise.all([save, shared]);
++		expect(store.getState().providers.map((p) => p.id)).toEqual(["new-key"]);
++		expect(api.loadModels).toHaveBeenCalledTimes(2);
++	});
++	it("does not restore old-key models when confirmation fails", async () => {
++		api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) =>
++			arg?.options?.forceNetwork ? Promise.reject(new Error("catalog timeout")) : Promise.resolve([]),
++		);
++		store.setState({ providers: providers("old-key") });
++		await store.getState().saveKey("string-ai", "synthetic-new");
++		expect(api.saveApiKey).toHaveBeenCalledOnce();
++		expect(store.getState().providers).toEqual([]);
++		expect(store.getState().error).toBe("catalog timeout");
++		expect(store.getState().refreshing).toBe(false);
++		expect(api.loadModels).toHaveBeenCalledTimes(1);
++	});
++	it("does not fetch after failed persistence or credential removal", async () => {
++		api.saveApiKey.mockRejectedValue(new Error("disk error"));
++		await store.getState().saveKey("string-ai", "synthetic-new");
++		expect(api.listProviders).not.toHaveBeenCalled();
++		api.listProviders.mockResolvedValue([]);
++		await store.getState().removeCredential("string-ai");
++		expect(coldCalls()).toEqual([false]);
++	});
++});
++
+ beforeEach(async () => {
+ 	realSessions.store = null;
+ 	remoteFixture.api = null;
+@@ -371,7 +511,8 @@ describe("D10 consumer and mutation responsibilities", () => {
+ 		api.startProviderLogin.mockResolvedValue({ ok: true });
+ 		const login = (await import("./provider-login")).useProviderLoginStore;
+ 		await login.getState().startProviderLogin(providers("login-provider")[0] as ProviderInfo);
+-		expect(api.loadModels).toHaveBeenCalledTimes(3);
++		expect(api.loadModels).toHaveBeenCalledTimes(4);
++		expect(coldCalls().at(-1)).toBe(true);
+ 		expect(api.getLoadedResources).toHaveBeenCalledTimes(2);
+ 		expect(off).toHaveBeenCalledOnce();
+ 		expect(login.getState().login).toBeNull();
+@@ -627,7 +768,8 @@ describe("D3 写盘世代：变更后的重读与并发目录", () => {
+ 
+ 	it("同类别的旧读取不清新读取的 loading（并发 local 不误清）", async () => {
+ 		const reads: Array<ReturnType<typeof deferred<ProviderInfo[]>>> = [];
+-		api.listProviders.mockImplementation(() => {
++		api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) => {
++			if (arg?.options?.forceNetwork) return Promise.resolve(providers("fresh"));
+ 			const gate = deferred<ProviderInfo[]>();
+ 			reads.push(gate);
+ 			return gate.promise;
+@@ -761,7 +903,8 @@ describe("D3 写盘世代：每个变更入口都必须推进", () => {
+ 	for (const [name, run] of mutations) {
+ 		it(`${name} 推进写盘世代：不复用写盘前的在途读取，旧读取晚回不回灌`, async () => {
+ 			const reads: Array<ReturnType<typeof deferred<ProviderInfo[]>>> = [];
+-			api.listProviders.mockImplementation(() => {
++			api.listProviders.mockImplementation((arg?: { options?: { forceNetwork?: boolean } }) => {
++				if (arg?.options?.forceNetwork) return Promise.resolve(providers("post-mutation"));
+ 				const gate = deferred<ProviderInfo[]>();
+ 				reads.push(gate);
+ 				return gate.promise;
+diff --git a/packages/desktop/src/renderer/src/stores/settings.ts b/packages/desktop/src/renderer/src/stores/settings.ts
+index e844346..d21707d 100644
+--- a/packages/desktop/src/renderer/src/stores/settings.ts
++++ b/packages/desktop/src/renderer/src/stores/settings.ts
+@@ -79,7 +79,7 @@ interface SettingsStore {
+ 	setCategory: (category: SettingsCategory) => void;
+ 	refresh: () => Promise<void>;
+ 	loadPermissionGate: () => Promise<void>;
+-	refreshAfterMutation: (domain: "provider" | "packages") => Promise<void>;
++	refreshAfterMutation: (domain: "provider" | "packages", confirmCatalog?: boolean) => Promise<void>;
+ 	/** 从 pi.dev 联网拉取最新模型目录（绕过新鲜度窗口；成功后同步模型选择器数据） */
+ 	refreshProvidersFromNetwork: () => Promise<void>;
+ 	saveKey: (providerId: string, key: string) => Promise<void>;
+@@ -149,8 +149,10 @@ function createCatalogCoordinator(deps: {
+ 	let publishedSeq = 0;
+ 	const kindSeq: Record<Kind, number> = { local: 0, network: 0 };
+ 	let mutationEpoch = 0;
++	let confirmationEpoch = -1;
++	let localRevision = 0;
+ 	let localInFlight: { epoch: number; promise: Promise<Result> } | null = null;
+-	let networkInFlight: Promise<Result> | null = null;
++	let networkInFlight: { epoch: number; promise: Promise<Result> } | null = null;
+ 
+ 	const setSpinner = (kind: Kind, on: boolean) =>
+ 		deps.setFlags(kind === "network" ? { refreshing: on } : { loading: on });
+@@ -159,12 +161,17 @@ function createCatalogCoordinator(deps: {
+ 		const token = ++seq;
+ 		const kindToken = ++kindSeq[kind];
+ 		const epochAtStart = mutationEpoch;
++		const revisionAtStart = localRevision;
++		const confirmsMutation = kind === "network" && confirmationEpoch === epochAtStart;
+ 		setSpinner(kind, true);
+ 		deps.setFlags({ error: null }); // 新请求开始即清旧错误（结论由最新请求负责）
+ 		try {
+ 			const payload = await deps.load(kind);
+-			if (token > publishedSeq && epochAtStart === mutationEpoch) {
+-				publishedSeq = token;
++			if (epochAtStart === mutationEpoch &&
++				(kind !== "local" || revisionAtStart === localRevision) &&
++				(token > publishedSeq || confirmsMutation)) {
++				publishedSeq = Math.max(publishedSeq, token);
++				if (confirmsMutation) deps.setFlags({ error: null });
+ 				deps.publish({ ...payload, source });
+ 				return { published: true, token };
+ 			}
+@@ -172,9 +179,17 @@ function createCatalogCoordinator(deps: {
+ 			return { published: false, token };
+ 		} catch (error) {
+ 			// 失败不发布：保留最后一次成功发布的快照（可能已过期），由 error 提示用户重试
+-			if (token === seq) deps.setFlags({ error: errorMessage(error) });
++			if (epochAtStart === mutationEpoch &&
++				(kind !== "local" || revisionAtStart === localRevision) &&
++				(token === seq || confirmsMutation)) deps.setFlags({ error: errorMessage(error) });
+ 			return { published: false, token };
+ 		} finally {
++			if (confirmsMutation && epochAtStart === mutationEpoch) {
++				// Reads begun before confirmation settled cannot restore its empty snapshot or error.
++				localRevision += 1;
++				localInFlight = null;
++				confirmationEpoch = -1;
++			}
+ 			if (kindToken === kindSeq[kind]) setSpinner(kind, false);
+ 		}
+ 	};
+@@ -199,17 +214,20 @@ function createCatalogCoordinator(deps: {
+ 		 * 一定新发一次读取。调用方须保证此刻写盘 IPC 已 resolve（后端各变更最后一步 `refreshLocalModels()`
+ 		 * 在 resolve 之前完成，见 `backend/src/settings/settings.ts`）。
+ 		 */
+-		refreshAfterMutation(): Promise<Result> {
++		refreshAfterMutation(confirmCatalog: boolean): Promise<Result> {
+ 			mutationEpoch += 1;
++			confirmationEpoch = confirmCatalog ? mutationEpoch : -1;
++			// Persistence already succeeded: the previous identity is no longer a valid fallback.
++			deps.publish({ providers: [], source: "mutation" });
+ 			return startLocal("mutation");
+ 		},
+ 		/** 联网刷新（自动入口 + 手动入口共用，single-flight） */
+ 		refreshNetwork(): Promise<Result> {
+-			if (networkInFlight) return networkInFlight;
++			if (networkInFlight?.epoch === mutationEpoch) return networkInFlight.promise;
+ 			const promise = run("network", "network").finally(() => {
+-				if (networkInFlight === promise) networkInFlight = null;
++				if (networkInFlight?.promise === promise) networkInFlight = null;
+ 			});
+-			networkInFlight = promise;
++			networkInFlight = { epoch: mutationEpoch, promise };
+ 			return promise;
+ 		},
+ 	};
+@@ -280,7 +298,8 @@ function createSettingsStore(environment: EnvironmentRef) {
+ 		};
+ 
+ 		/** 变更后刷新 provider 列表与模型选择器数据（目录重读必须推进写盘世代，见协调器 `refreshAfterMutation`） */
+-		const afterMutation = () => get().refreshAfterMutation("provider");
++		const afterMutation = (confirmCatalog = false) => get().refreshAfterMutation("provider", confirmCatalog);
++		let mutationRefreshEpoch = 0;
+ 
+ 		/** 上一次触发过「选择器刷新」的目录请求号（同一在途请求的多个入口只刷一次） */
+ 		let selectorRefreshToken = 0;
+@@ -380,12 +399,12 @@ function createSettingsStore(environment: EnvironmentRef) {
+ 				.then((cw) => set({ channelWatchEnabled: cw.enabled }))
+ 				.catch(() => {});
+ 		};
+-		const loadModelsData = async (mode: "local" | "mutation"): Promise<void> => {
++		const loadModelsData = async (mode: "local" | "mutation", confirmCatalog = false): Promise<void> => {
+ 			void readPrefs().catch((error) =>
+ 				pushToast("warning", "toast.modelPrefsLoadFailed", errorMessage(error)),
+ 			);
+ 			await Promise.all([
+-				mode === "mutation" ? coordinator.refreshAfterMutation() : coordinator.refreshLocal(),
++				mode === "mutation" ? coordinator.refreshAfterMutation(confirmCatalog) : coordinator.refreshLocal(),
+ 				loadSubagents(),
+ 			]);
+ 		};
+@@ -472,13 +491,17 @@ function createSettingsStore(environment: EnvironmentRef) {
+ 				if (get().open) loadPanel(category);
+ 			},
+ 			loadPermissionGate,
+-			refreshAfterMutation: async (domain) => {
+-				await loadModelsData("mutation");
++			refreshAfterMutation: async (domain, confirmCatalog = false) => {
++				const epoch = ++mutationRefreshEpoch;
++				set({ testResults: {} });
++				await loadModelsData("mutation", confirmCatalog);
+ 				// 已加载资源不应阻塞模型选择器同步；两者独立刷新，仍等待全部完成。
+ 				await Promise.all([
+ 					useSessionsStore.getState().loadModels(environment),
+ 					domain === "packages" ? loadLoadedResources() : Promise.resolve(),
+ 				]);
++				// Clear the previous identity locally before confirming the new catalog.
++				if (confirmCatalog && epoch === mutationRefreshEpoch) await get().refreshProvidersFromNetwork();
+ 			},
+ 
+ 			refresh: async () => {
+@@ -570,7 +593,7 @@ function createSettingsStore(environment: EnvironmentRef) {
+ 			saveKey: async (providerId, key) => {
+ 				try {
+ 					await getExecutionApi(environment).saveApiKey({ providerId, key });
+-					await afterMutation();
++					await afterMutation(true);
+ 				} catch (error) {
+ 					set({ error: errorMessage(error) });
+ 				}
+@@ -588,7 +611,7 @@ function createSettingsStore(environment: EnvironmentRef) {
+ 			addCustom: async (input) => {
+ 				try {
+ 					await getExecutionApi(environment).addCustomProvider({ input });
+-					await afterMutation();
++					await afterMutation(true);
+ 				} catch (error) {
+ 					set({ error: errorMessage(error) });
+ 					throw error;
+@@ -598,7 +621,7 @@ function createSettingsStore(environment: EnvironmentRef) {
+ 			updateCustom: async (input) => {
+ 				try {
+ 					await getExecutionApi(environment).updateCustomProvider({ input });
+-					await afterMutation();
++					await afterMutation(true);
+ 				} catch (error) {
+ 					set({ error: errorMessage(error) });
+ 					throw error;
+@@ -618,7 +641,7 @@ function createSettingsStore(environment: EnvironmentRef) {
+ 			setProviderBaseUrl: async (providerId, baseUrl, apiKey) => {
+ 				try {
+ 					await getExecutionApi(environment).setProviderBaseUrl({ providerId, baseUrl, apiKey });
+-					await afterMutation();
++					await afterMutation(true);
+ 				} catch (error) {
+ 					set({ error: errorMessage(error) });
+ 					throw error;
+diff --git a/packages/backend/test/settings-catalog-confirmation.test.ts b/packages/backend/test/settings-catalog-confirmation.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/backend/test/settings-catalog-confirmation.test.ts
+@@ -0,0 +1,34 @@
++import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
++import { describe, expect, it, vi } from "vitest";
++import { SettingsService } from "../src/settings/settings";
++
++describe("catalog confirmation failures", () => {
++	it.each([401, 403, 429, 503])("reports SDK provider failure %s without leaking raw errors", async (status) => {
++		const result = { aborted: false, errors: new Map([["string-ai", new Error(`secret-fixture ${status}`)]]) };
++		const refresh = vi.fn().mockResolvedValue(result);
++		const observe = vi.fn();
++		const service = new SettingsService(async () => ({ refresh }) as unknown as ModelRuntime, observe);
++		await expect(service.listProviders({ forceNetwork: true })).rejects.toThrow("模型目录确认失败（1 个 provider）");
++		expect(observe).toHaveBeenCalledWith(result);
++		expect(refresh).toHaveBeenCalledWith({ allowNetwork: true, force: true, signal: expect.any(AbortSignal) });
++		expect(refresh).toHaveBeenCalledOnce();
++	});
++	it("records timeout diagnostics before rejecting", async () => {
++		const result = { aborted: true, errors: new Map() };
++		const observe = vi.fn();
++		const service = new SettingsService(async () => ({ refresh: vi.fn().mockResolvedValue(result) }) as unknown as ModelRuntime, observe);
++		await expect(service.listProviders({ forceNetwork: true })).rejects.toThrow("刷新模型目录超时");
++		expect(observe).toHaveBeenCalledWith(result);
++	});
++	it("successful confirmation remains full refresh and local listing stays offline", async () => {
++		const refresh = vi.fn().mockResolvedValue({ aborted: false, errors: new Map() });
++		const service = new SettingsService(async () => ({ refresh, getProviders: () => [] }) as unknown as ModelRuntime);
++		await expect(service.listProviders({ forceNetwork: true })).resolves.toEqual([]);
++		expect(refresh.mock.calls[0]?.[0].providers).toBeUndefined();
++		await expect(service.listProviders()).resolves.toEqual([]);
++		expect(refresh).toHaveBeenLastCalledWith({ allowNetwork: false });
++	});
++});
++
++// No login, credential persistence, or model generation is performed by these tests.
++

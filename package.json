@@ -1,6 +1,6 @@
 {
   "name": "pi-provider-string-ai",
-  "version": "0.1.0-beta.10",
+  "version": "0.1.0-beta.12",
   "private": false,
   "repository": {
     "type": "git",
@@ -35,6 +35,10 @@
     "src/model-registry.ts",
     "src/model-diagnostics.ts",
     "src/provider.ts",
+    "src/saved-key-login.ts",
+    "src/profiles.ts",
+    "src/secret-store.ts",
+    "src/secret-store.ps1",
     "README.md",
     "CHANGELOG.md"
   ],

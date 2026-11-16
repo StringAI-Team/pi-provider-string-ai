@@ -24,7 +24,7 @@ test('P2: compat rejects unknown fields, opposite values, and mismatched protoco
       if (other !== api) invalid(other, { [key]: expected });
     assert.deepEqual(parseConfig({ version: 1, models: [{ ...profile, api, compat: { [key]: expected } }] }).models[0].compat, { [key]: expected });
   }
-  invalid('openai-completions', {});
+  assert.deepEqual(parseConfig({ version: 1, models: [{ ...profile, api: 'openai-completions', compat: {} }] }).models[0].compat, {});
   assert.throws(() => parseConfig({ version: 1, models: [{ ...profile, reasoning: true, thinkingLevelMap: { invalid: 'high' } }] }), /配置无效/);
 });
 

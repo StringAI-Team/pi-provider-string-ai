@@ -32,6 +32,8 @@ export interface StringAiStatus {
 
 export interface StringAiProvider extends Provider<StringAiApi> {
   readonly account: AccountState;
+  /** Non-secret library identity, set only by the ordinary plugin entry point. */
+  keyLibraryIdentity?: string;
   /** 宿主撤销后本实例永久失效；只能重启新 runtime。 */
   deactivate(): void;
   /** 配置/实现/登录策略兼容性；只在同一宿主 registry 内复用，不缓存凭据。 */
