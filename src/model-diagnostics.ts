@@ -6,6 +6,7 @@ const sources: Record<ModelSource, string> = {
 };
 const reasons: Record<ModelRejection, string> = {
   missing_profile: '缺少能力档案；更新插件或配置有来源的精确档案',
+  unverified_capabilities: '已知型号但能力证据尚不完整；目录刷新不能补齐，暂不开放选择',
   reference_disabled: '参考匹配未启用；检查 useBuiltinModels 或显式档案',
   ambiguous_reference: '参考档案冲突；请提供显式档案',
   unsupported_api: '宿主参考协议不受支持；需核实协议及适配器',

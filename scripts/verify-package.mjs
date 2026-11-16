@@ -30,11 +30,11 @@ for (const path of files) {
   assert.ok(!path.split('/').some((part) => ['node_modules', '..', '.', '.git'].includes(part)), `Unsafe package path: ${path}`);
 }
 for (const required of ['package.json', 'README.md', 'CHANGELOG.md', 'src/index.ts']) assert.ok(files.includes(required), `Required package entry missing: ${required}`);
-// Honor the release allowlist; unfinished launcher files must not enter the package.
+// Honor the release allowlist; only the reviewed key-library bridge joins the plugin.
 const releaseManifest = JSON.parse(readFileSync(join(repository, 'package.json'), 'utf8'));
 const sourceFiles = releaseManifest.files.filter((path) => path.startsWith('src/'));
 for (const path of sourceFiles) {
-  assert.ok(/^src\/[a-z0-9-]+\.ts$/.test(path), `Unexpected source allowlist entry: ${path}`);
+  assert.ok(/^src\/[a-z0-9-]+\.ts$/.test(path) || path === 'src/secret-store.ps1', `Unexpected source allowlist entry: ${path}`);
   assert.ok(lstatSync(join(repository, path)).isFile(), `Source must be a regular file: ${path}`);
 }
 assert.deepEqual(files.filter((path) => path.startsWith('src/')), sourceFiles.sort(), 'All release source files must be included');
@@ -100,7 +100,22 @@ const multiProtocol = spawnSync(process.execPath, ['--import', import.meta.resol
 });
 writeFileSync(join(sandbox.root, 'multi-protocol.log'), (multiProtocol.stdout ?? '') + (multiProtocol.stderr ?? ''));
 assert.equal(multiProtocol.status, 0, `Packed multi-protocol integration failed: ${multiProtocol.stderr}\n${multiProtocol.stdout}`);
-assert.match(multiProtocol.stdout, /^# tests 4$/m);
-assert.match(multiProtocol.stdout, /^# pass 4$/m);
+const { getBundledModelProfiles } = await import('../src/model-profiles.ts');
+const cases = 3 + getBundledModelProfiles().filter(entry => entry.source === 'plugin-reference').length;
+assert.match(multiProtocol.stdout, new RegExp(`^# tests ${cases}$`, 'm'));
+assert.match(multiProtocol.stdout, new RegExp(`^# pass ${cases}$`, 'm'));
 assert.match(multiProtocol.stdout, /^# fail 0$/m);
-console.log(JSON.stringify({ result: 'PASS: packed multi-protocol manifest + file tool loop', cases: 4 }));
+console.log(JSON.stringify({ result: 'PASS: packed multi-protocol manifest + file tool loop', cases }));
+
+// Verify the named-key path from the same tarball, including the static DPAPI bridge.
+if (process.platform === 'win32') {
+  const savedKeys = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--test', '--test-reporter=tap',
+    join(repository, 'tests/integration/saved-key-login.test.ts')], {
+    cwd: repository, env: { ...env, STRING_AI_TEST_PACKAGE_ROOT: packageRoot }, encoding: 'utf8', windowsHide: true, timeout: 180_000,
+  });
+  writeFileSync(join(sandbox.root, 'saved-key-login.log'), (savedKeys.stdout ?? '') + (savedKeys.stderr ?? ''));
+  assert.equal(savedKeys.status, 0, `Packed saved-key integration failed: ${savedKeys.stderr}\n${savedKeys.stdout}`);
+  assert.match(savedKeys.stdout, /^# pass 1$/m);
+  assert.match(savedKeys.stdout, /^# fail 0$/m);
+  console.log(JSON.stringify({ result: 'PASS: packed manifest named-key login + real DPAPI + group isolation' }));
+}

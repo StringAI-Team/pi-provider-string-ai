@@ -10,6 +10,14 @@ export interface ModelProfile {
     forceAdaptiveThinking?: true;
     supportsTemperature?: false;
     supportsLongCacheRetention?: false;
+    supportsStore?: false;
+    supportsDeveloperRole?: false;
+    supportsReasoningEffort?: boolean;
+    maxTokensField?: 'max_tokens' | 'max_completion_tokens';
+    supportsStrictMode?: boolean;
+    thinkingFormat?: 'openai' | 'zai';
+    requiresReasoningContentOnAssistantMessages?: true;
+    zaiToolStream?: true;
   };
   id: string;
   name: string;
@@ -162,13 +170,16 @@ function parseProfile(raw: unknown): ModelProfile {
   if (Object.hasOwn(value, 'compat')) {
     const compat = object(value.compat);
     const api = value.api ?? 'openai-responses';
-    if (api === 'openai-completions') invalidConfig();
-    const restrictions = api === 'anthropic-messages'
-      ? { forceAdaptiveThinking: true, supportsTemperature: false }
-      : { supportsLongCacheRetention: false };
+    const restrictions: Record<string, readonly unknown[]> = api === 'openai-completions'
+      ? { supportsStore: [false], supportsDeveloperRole: [false], supportsReasoningEffort: [true, false],
+          maxTokensField: ['max_tokens', 'max_completion_tokens'], supportsStrictMode: [true, false],
+          thinkingFormat: ['openai', 'zai'], requiresReasoningContentOnAssistantMessages: [true], zaiToolStream: [true] }
+      : api === 'anthropic-messages'
+      ? { forceAdaptiveThinking: [true], supportsTemperature: [false] }
+      : { supportsLongCacheRetention: [false] };
     knownFields(compat, Object.keys(restrictions));
     for (const [key, expected] of Object.entries(restrictions)) {
-      if (Object.hasOwn(compat, key) && compat[key] !== expected) invalidConfig();
+      if (Object.hasOwn(compat, key) && !expected.includes(compat[key])) invalidConfig();
     }
   }
   if (fields.some((field) => !Object.hasOwn(value, field))) invalidConfig();

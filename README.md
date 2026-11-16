@@ -1,11 +1,19 @@
 # String AI Pi Provider
 
-为官方 Pi 增加 `string-ai` 提供商。本版为 `0.1.0-beta.10`，增加 Percho 用户级零会话激活契约；必须搭配本文说明的宿主补丁，不能仅升级 npm 获得旧宿主冷启动修复。
+为官方 Pi 增加 `string-ai` 提供商。本版为 `0.1.0-beta.12`，增加 Windows 命名 Key 保存与选择、12 个精确模型能力档案，并提供 Percho 换 Key 后自动确认目录的配套补丁。Percho 的自动确认和零会话冷启动须单独部署相应宿主补丁，不能仅升级 npm 获得旧客户端修复。
+
+### 本版适配（2026-11-16）
+
+- Percho 保存/更换 Key、登录成功及端点变更后自动确认目录并同步模型选择器；清除旧身份，隔离迟到响应，确认失败保留可见提示。配套宿主补丁见 `host-patch/percho-key-confirmation/README.md`，必须单独部署，不能靠 npm 插件修改旧客户端。
+- 能力档案 `2026-11-16.1` 增加 `gpt-6.1-terra`、3 个 GLM、2 个 Kimi、6 个 Gemini 精确型号，均须当前 Key 的目录实际授权才可选择。Gemini 使用经主站源码核对的 Chat Completions 桥接，不声称原生 thought-signature 完整回放。
+- 原清单中另外 4 个 GPT/Grok 型号以及 `glm-5.3-flashx` 尚缺完整能力证据，明确显示 `unverified_capabilities`，不复制相近型号冒充支持。`jev-latest` 为分类器，不作为聊天模型开放。
+- 档案与协议边界、完整精确 ID 和校验命令见 `docs/model-registry-maintenance.md`。运行 `node scripts/verify-model-references.mjs` 可只读校验上游固定哈希及字段；不会安装或自动更新插件。
+- Windows 普通 `pi` 的 `/login string-ai` 接入命名 Key 库：新增、选择、更名和移除；选择后重新确认该 Key 的模型目录，再交由宿主登录和刷新。
 
 ## 安装
 
 ```sh
-pi install npm:pi-provider-string-ai@0.1.0-beta.10
+pi install npm:pi-provider-string-ai@0.1.0-beta.12
 pi list
 ```
 
@@ -34,6 +42,18 @@ Key 只在 Pi 提示中输入。默认地址是 `https://www.string.ink/v1`，�
 - `/string-ai-models [精确ID]`：查看目录模型的档案来源或未匹配原因，不联网、不切模。
 - `/string-ai-refresh`：刷新模型、余额和价格。
 - `/string-ai-balance`：查询当前账户余额。
+
+### 命名 Key 与分组切换（Windows）
+
+运行 `/login string-ai`，选择“新增命名 Key 并启用”，确认服务地址，按 Pi 提示输入 Key 和名称，例如“工作组”或“个人组”。目录确认通过后保存。以后再次执行 `/login string-ai`，直接选择保存的名称，无需重复粘贴 Key；也可在同一菜单更名或移除。
+
+每次选择都重新确认当前 Key 的 `/v1/models`，只有目录授权且有能力档案的模型可用。宿主完成登录和刷新后，在 `/model` 中选择模型；不能在本地给 Key 增加服务端未授权的分组，也不合并多把 Key 的授权目录。认证失败、离线、空目录或缺少档案不会启用候选 Key，已有记录仍保留。
+
+名称只存本地，不修改官网名称。命名库与已有 `string-pi` 源码共用 agent 目录下的 `string-pi/`，元数据不含明文 Key，秘密使用 Windows DPAPI CurrentUser 保存。**Pi 原生 `auth.json` 仍按 Pi 自身规则保存当前登录凭据，不因此获得 DPAPI 加密。** 不自动导入环境 Key 或现有登录凭据；可选择“普通登录”不加入命名库。非 Windows 保留原登录方式，不新增明文命名库。
+
+普通 Pi 同一运行时的 String AI 会话共享登录身份，换 Key 不隔离已有历史；不同组织或信任范围请使用独立会话。`/logout` 不删除命名库；“移除”仅移除本地索引，不退出当前登录、不吊销服务器 Key，加密记录可能保留。命名库按完整服务地址隔离，同域不同反代路径也不能混用。
+
+此功能接在原生交互登录契约上，不等于已为 Percho 的直接 Key 输入框添加命名选择 UI。独立 `string-pi` 启动器仍未包含在发布包中。
 
 ## 模型和价格
 
@@ -80,7 +100,7 @@ DeepSeek 当前价卡返回 `account_dependent`，因此没有可显示的固定
 ## 卸载和更新
 
 ```sh
-pi remove npm:pi-provider-string-ai@0.1.0-beta.10
+pi remove npm:pi-provider-string-ai@0.1.0-beta.12
 ```
 
 固定版本不会自动升级。更新时安装新的明确版本，或执行：
@@ -97,7 +117,7 @@ pi update npm:pi-provider-string-ai@beta
 本版包含以下多会话目录修复。
 普通扩展工厂不再逐会话覆盖 Provider；`session_start` 在首个异步边界前查找同运行时实例，完整配置、实现与认证模式兼容才复用，不兼容明确报冲突且不覆盖。已有暖目录在新会话推理前保持可选；请求前目录确认仅作保留的独立防线，不能代替选择器验收。
 同实例、同身份的并发目录 GET 合并，等待受 `timeoutMs` 限制；单个请求取消不取消其他等待者。
-不会跨实例缓存授权、自动切换模型/Key/地址或重发推理。Key/端点发生切换或目录被 401/403 撤销后，需显式刷新。
+不会跨实例缓存授权、自动切换模型/Key/地址或重发推理。普通 Pi 交互登录及应用本版配套补丁的 Percho 保存 Key/端点后由宿主自动确认目录；其他入口发生身份变化、目录被 401/403 撤销或确认失败时，解决原因后仍需显式刷新。
 
 `allowNetwork: false` 只禁止该次宿主刷新联网，不永久禁用后续请求确认。
 `PI_OFFLINE` 只要存在（包括空串和 `0`），就禁止目录确认和刷新；它不是整个推理传输的防火墙。

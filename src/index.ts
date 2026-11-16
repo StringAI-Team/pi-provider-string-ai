@@ -6,6 +6,10 @@ import { registerModelSelection } from './model-selection.js';
 import { registerAccountUI } from './account-ui.js';
 import { modelRegistryFingerprint } from './model-registry.js';
 import { formatModelDiagnostics } from './model-diagnostics.js';
+import { join, resolve } from 'node:path';
+import { createSavedKeyLogin } from './saved-key-login.js';
+import { ProfileStore } from './profiles.js';
+import { WindowsSecretStore } from './secret-store.js';
 
 /** 只展示固定诊断文本，不回显服务响应、凭据或任意错误正文。 */
 function catalogErrorDescription(code?: string): string {
@@ -47,8 +51,17 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
   pi.events?.emit('string-ai:launcher-config', request);
   const config = request.config ?? loadConfig(getAgentDir());
   const fixedIdentity = request.config !== undefined;
+  const keyDirectory = !fixedIdentity && process.platform === 'win32' && config.baseUrl?.startsWith('https:')
+    ? resolve(getAgentDir(), 'string-pi') : undefined;
+  const keyLibraryIdentity = keyDirectory ? `${keyDirectory}\n${createSavedKeyLogin.toString()}` : undefined;
   const create = () => {
     const provider = createStringAiProvider(config, fixedIdentity, request.identity);
+    if (keyDirectory && provider.auth.apiKey?.login) {
+      provider.keyLibraryIdentity = keyLibraryIdentity;
+      provider.auth.apiKey.login = createSavedKeyLogin(config,
+        () => new ProfileStore(keyDirectory, new WindowsSecretStore(join(keyDirectory, 'secrets'))),
+        provider.auth.apiKey.login);
+    }
     if (fixedIdentity && provider.auth.apiKey) {
       provider.auth.apiKey.login = async () => {
         throw new Error('当前 String 窗口身份已固定；请用 /select-key 打开新窗口。');
@@ -62,7 +75,8 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
     const current = registry.getRegisteredNativeProvider('string-ai');
     if (current) {
       const active = currentStringAiProvider(registry);
-      if (!active?.canReuse?.(config, fixedIdentity, createStringAiProvider.toString(), request.identity, modelRegistryFingerprint()))
+      if (active?.keyLibraryIdentity !== keyLibraryIdentity
+        || !active?.canReuse?.(config, fixedIdentity, createStringAiProvider.toString(), request.identity, modelRegistryFingerprint()))
         throw new Error('String AI：共享 Provider 配置、身份模式或实现冲突，未覆盖现有实例；请使用独立运行时。');
       return active;
     }
@@ -100,6 +114,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
       ctx.ui.notify([
         'String AI：在 https://www.string.ink 创建普通 API Key。',
         '/login string-ai 输入 Key。登录后自动刷新目录；选模型用 /model，高亮后 Ctrl+S 保存默认，Enter 只切换当前会话。',
+        ...(keyDirectory ? ['/login string-ai 也可新增命名 Key、选择已保存 Key、更名或移除；每次启用前确认该 Key 的模型目录。'] : []),
         '没有可用模型时用 /string-ai-status 查看原因，再用 /string-ai-refresh 重试。',
         'Key 只在 /login string-ai 中输入。输入时不要录屏或共享终端。',
         '/logout 只清除 Pi 已保存的 Key；若设置了 STRING_AI_API_KEY，需从启动环境删除后重启。',

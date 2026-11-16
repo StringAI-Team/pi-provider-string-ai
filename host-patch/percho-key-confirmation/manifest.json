@@ -1,0 +1,38 @@
+{
+  "baseCommit": "0f2dc76a021c9cfb9e429ec18e89dba0c3edd4f1",
+  "registryVersion": "2026-11-16.1",
+  "patchSha256": "48e9f01828ade0c2e4cac023d612c2b815f72a578f5580d3506af3ae0be8fa15",
+  "normalization": "CRLF to LF only",
+  "files": [
+    {
+      "path": "packages/backend/src/settings/settings.ts",
+      "baseSha256": "980769298ddda8e9c580ae1db71f1a5273fd3abb9c6a9b66cc11f885357e1b04",
+      "appliedSha256": "f65a620af342e8f0a60e7dae2f63aadc8cb47a176323e48591f5ad8f0f69b4e0"
+    },
+    {
+      "path": "packages/desktop/src/renderer/src/stores/settings.ts",
+      "baseSha256": "307c2dcc7123f4a2c61316eca178d829570754bf09ebabdf121bd1d8c83f89fc",
+      "appliedSha256": "6d7b181f2e6d65b194c708c95ba3bdabd287142454df05b727de3a833c563a74"
+    },
+    {
+      "path": "packages/desktop/src/renderer/src/stores/provider-login.ts",
+      "baseSha256": "c2ba0b3f69edf3d2525217760d2ca9c952dbbdc99e091fdad510590f03ee7dc7",
+      "appliedSha256": "72d5a6153dde0034def89946b02982a59881b6c469e3024b387adb93d0f4b5f7"
+    },
+    {
+      "path": "packages/desktop/src/renderer/src/stores/settings-catalog.test.ts",
+      "baseSha256": "a6a6c07c3186deffd557cf3f19115c88bd337bc8af305d424ceed69a6afcee9c",
+      "appliedSha256": "48950d3017400e515da793f609a47f504ba961df524ae3f25c23c0cd02c42f1c"
+    },
+    {
+      "path": "packages/backend/test/settings-catalog-confirmation.test.ts",
+      "baseSha256": null,
+      "appliedSha256": "8083a06638f602930764ba5771f09ea21ef9d5e1c1ca4c5983ce8b469f194c49"
+    }
+  ],
+  "prerequisites": {
+    "package.json": "90345a09da466944a217b2728a9dd00c3233dd14778d4b871eaf933f039a474f",
+    "package-lock.json": "b73731ba145a5efaae3bc3d26b92d813d5edb801820c743c757a2b67bc70b63e",
+    "patches/@earendil-works+pi-coding-agent+1.4.0.patch": "2751ca152fd1d042601c8be974fc88ea594e8f554ebd4ebc5ec71ebd1566c4b6"
+  }
+}
