@@ -1,23 +1,39 @@
 # String AI Pi Provider
 
-为官方 Pi 增加 `string-ai` 提供商。本版为 `0.1.0-beta.12`，增加 Windows 命名 Key 保存与选择、12 个精确模型能力档案，并提供 Percho 换 Key 后自动确认目录的配套补丁。Percho 的自动确认和零会话冷启动须单独部署相应宿主补丁，不能仅升级 npm 获得旧客户端修复。
+为官方 Pi 增加 `string-ai` 提供商。本版为 `0.1.0-beta.13`，默认以当前 Key 返回的目录自动接入聊天模型，不再要求每个新型号先进入 Pi 官方清单；同时补齐两个 GPT-6.2 精确参考档案。保留 Windows 命名 Key 和既有协议支持。Percho 的设置页确认和零会话冷启动仍需配套宿主补丁，npm 插件不修改桌面客户端。
 
-### 本版适配（2026-11-16）
+### Key 目录自动接入
+
+- 官网默认配置自动开启 `autoDiscoverModels`。登录/选择保存的 Key 后确认目录，已有登录的会话启动时确认；有活动会话且空闲时每 5 分钟检查一次。多会话共用同一刷新任务，遵守宿主联网设置和 `PI_OFFLINE`，不主动切换模型或保存默认。
+- 可选 ID 只来自当前 Key 的 `/v1/models`；新增聊天 ID 无需发新版插件即可出现。换 Key/端点清除旧目录，认证或权限撤销不能靠旧缓存复活。权限由服务端决定，不合并不同 Key 的目录。
+- 用户显式档案优先；目录声明的受支持协议优先于本地参考，其余使用已有精确参考。没有档案的 ID 自动使用主站 Chat Completions 兼容接口，不通过名字猜协议，不跨协议重试。两个 Grok 4.7 后缀型号、`glm-5.3-flashx` 等可由此自动接入，不再仅因缺少完整参考被隐藏。
+- 目录有合法能力字段时读取；缺失时使用 **32,768 上下文、4,096 输出、仅文本、不额外发送思考档位** 的保守客户端设置，不声称这是该模型真实上限。估算费用为未知占位 `0`，不代表免费；实际价卡和计费仍以 String 为准。需要更高能力时可用显式档案覆盖。
+- 已声明为图片/视频/音频/嵌入/分类器的条目不注册为聊天模型；旧目录只有 `type: model` 时，已知非聊天系列也被排除。目录完全没有类型信息时，未知 ID 按聊天兼容入口尝试，服务器仍可能因模型用途或接口限制拒绝；自动出现不等于真实推理验收。
+- 原有自定义端点、显式 `models`（含空列表）和参考关闭配置不被静默放宽。需要自动接入时保留其它配置并增加 `"autoDiscoverModels": true`；设置为 `false` 可保留严格档案匹配。
+
+### 本版修复（2026-11-18）
+
+- 档案版本 `2026-11-18.2` 内置两个 GPT-6.2 精确参考，来源为 SHA-256 固定的 Pi 官方在线 OpenAI 目录。Pi 1.4.0、1.5.2 安装包静态表没有这两个 ID；插件不再依赖宿主静态表补齐它们，也无需另外刷新 Pi 在线目录。
+- 使用 Responses，保留文本/图片输入、272,000 上下文、128,000 输出参考上限及 `low`、`medium`、`high`、`xhigh`、`max` 档位；不开放 `off`、`minimal`，不继承上游端点、可选工具、缓存策略或阶梯价格。参考能力不等于 String 实测能力或账单。
+- 仍必须由当前 Key 的服务目录授权，遵守用户显式覆盖。两个 Grok 4.7 和 GLM FlashX 没有完整内置档案，但在自动模式下可走目录兼容接入；严格模式保留证据缺口诊断。
+- 从 beta.12 升级请重新安装以下明确版本并重启 Pi；固定版本不能只靠 `pi update` 自动升级。随后在 `/model` 选模，可用 `/string-ai-models gpt-6.2-astra` 或 `/string-ai-models gpt-6.2-sol` 确认显示“插件参考”。
+
+### beta.12 适配（2026-11-16）
 
 - Percho 保存/更换 Key、登录成功及端点变更后自动确认目录并同步模型选择器；清除旧身份，隔离迟到响应，确认失败保留可见提示。配套宿主补丁见 `host-patch/percho-key-confirmation/README.md`，必须单独部署，不能靠 npm 插件修改旧客户端。
 - 能力档案 `2026-11-16.1` 增加 `gpt-6.1-terra`、3 个 GLM、2 个 Kimi、6 个 Gemini 精确型号，均须当前 Key 的目录实际授权才可选择。Gemini 使用经主站源码核对的 Chat Completions 桥接，不声称原生 thought-signature 完整回放。
-- 原清单中另外 4 个 GPT/Grok 型号以及 `glm-5.3-flashx` 尚缺完整能力证据，明确显示 `unverified_capabilities`，不复制相近型号冒充支持。`jev-latest` 为分类器，不作为聊天模型开放。
+- beta.12 当时未包含两个 GPT-6.2（已在 beta.13 补齐）；两个 Grok 4.7 与 `glm-5.3-flashx` 仍显示 `unverified_capabilities`。`jev-latest` 为分类器，不作为聊天模型开放。
 - 档案与协议边界、完整精确 ID 和校验命令见 `docs/model-registry-maintenance.md`。运行 `node scripts/verify-model-references.mjs` 可只读校验上游固定哈希及字段；不会安装或自动更新插件。
 - Windows 普通 `pi` 的 `/login string-ai` 接入命名 Key 库：新增、选择、更名和移除；选择后重新确认该 Key 的模型目录，再交由宿主登录和刷新。
 
 ## 安装
 
 ```sh
-pi install npm:pi-provider-string-ai@0.1.0-beta.12
+pi install npm:pi-provider-string-ai@0.1.0-beta.13
 pi list
 ```
 
-需要 Node.js `>=22.19.0` 和官方 Pi `1.4.0`。安装后启动 `pi`；已打开的窗口执行 `/reload` 或重启。
+需要 Node.js `>=22.19.0`；最低验证宿主为官方 Pi `1.4.0`。安装后启动 `pi`；已打开的窗口执行 `/reload` 或重启，共享运行时报告实现冲突时应重启。
 
 已从本地目录安装过同名插件时，先执行 `pi remove <原本地插件路径>`，再安装 npm 版本。
 
@@ -47,7 +63,7 @@ Key 只在 Pi 提示中输入。默认地址是 `https://www.string.ink/v1`，�
 
 运行 `/login string-ai`，选择“新增命名 Key 并启用”，确认服务地址，按 Pi 提示输入 Key 和名称，例如“工作组”或“个人组”。目录确认通过后保存。以后再次执行 `/login string-ai`，直接选择保存的名称，无需重复粘贴 Key；也可在同一菜单更名或移除。
 
-每次选择都重新确认当前 Key 的 `/v1/models`，只有目录授权且有能力档案的模型可用。宿主完成登录和刷新后，在 `/model` 中选择模型；不能在本地给 Key 增加服务端未授权的分组，也不合并多把 Key 的授权目录。认证失败、离线、空目录或缺少档案不会启用候选 Key，已有记录仍保留。
+每次选择都重新确认当前 Key 的 `/v1/models`，目录中的可接入聊天模型可用。宿主完成登录和刷新后，在 `/model` 中选择模型；不能在本地给 Key 增加服务端未授权的分组，也不合并多把 Key 的授权目录。认证失败、离线、空目录或没有可接入聊天模型不会启用候选 Key，已有记录仍保留。
 
 名称只存本地，不修改官网名称。命名库与已有 `string-pi` 源码共用 agent 目录下的 `string-pi/`，元数据不含明文 Key，秘密使用 Windows DPAPI CurrentUser 保存。**Pi 原生 `auth.json` 仍按 Pi 自身规则保存当前登录凭据，不因此获得 DPAPI 加密。** 不自动导入环境 Key 或现有登录凭据；可选择“普通登录”不加入命名库。非 Windows 保留原登录方式，不新增明文命名库。
 
@@ -57,13 +73,13 @@ Key 只在 Pi 提示中输入。默认地址是 `https://www.string.ink/v1`，�
 
 ## 模型和价格
 
-模型必须与当前 Key 服务目录中的 ID 完全一致。能力档案按“用户显式配置 > 插件自带档案 > Pi 参考模板”匹配，不根据名字前缀或 `owned_by` 猜测协议。
+模型必须与当前 Key 服务目录中的 ID 完全一致。用户显式配置优先；自动模式下采用目录声明的协议，其余按“插件自带档案 > Pi 参考模板 > 目录兼容接入”补齐，不根据名字前缀或 `owned_by` 猜测协议。
 
-插件自带 `claude-fable-5-2` 的固定参考档案，来源为校验过完整性的 `pi-ai@1.5.2` 模型数据，标为“插件参考”；不需要为了这个 ID 升级 Pi 1.4.0，也不继承上游端点或自动回退模型。参考能力和美元估算费用不表示 String 实测或分组账单。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 保留 String 档案并使用 `/v1/responses`。
+插件自带 `claude-fable-5-2` 的固定参考档案，来源为校验过完整性的 `pi-ai@1.5.2` 模型数据，诊断中标为“插件参考”，选模名称不附加该后缀；不需要为了这个 ID 升级 Pi 1.4.0，也不继承上游端点或自动回退模型。参考能力和美元估算费用不表示 String 实测或分组账单。`deepseek-v4-pro`、`deepseek-v4-flash`、`deepseek-v4.1-flash` 保留 String 档案并使用 `/v1/responses`。
 
-没有匹配档案的模型不进入可选列表。用 `/string-ai-models` 查看具体 ID 和原因；超过 20 项时用 `/string-ai-models <精确ID>` 查询。`/string-ai-status` 分别统计网关目录、已匹配、未知及各类档案来源。刷新目录不会下载新的能力档案。
+用 `/string-ai-models` 查看精确档案或“Key目录自动接入”来源以及未接入原因；超过 20 项时用 `/string-ai-models <精确ID>` 查询。严格模式下缺少档案仍不可选。目录刷新会发现新增 ID 和目录能力字段，但不会安装新插件或下载执行远端代码。
 
-状态栏显示账户积分余额。`/model` 中显示输入、输出和缓存价格，单位是积分/百万 token。价格已包含倍率。
+状态栏显示账户积分余额。`/model` 仅显示模型名、String 积分输入/输出价、Key 倍率和模型倍率，例如 `GPT-6 Sol [String 积分/百万token in 0.4 out 2 · Key 1× 模型 0.2×]`。价格已包含倍率，不再显示参考后缀、缓存价、条件或时间戳，也不修改账单原始精度。过期报价显示“积分待更新”，不可用报价显示“积分未知”。
 
 DeepSeek 当前价卡返回 `account_dependent`，因此没有可显示的固定单价。已打开的 `/model` 不会自动刷新，价卡变化后重新打开。
 
@@ -100,14 +116,23 @@ DeepSeek 当前价卡返回 `account_dependent`，因此没有可显示的固定
 ## 卸载和更新
 
 ```sh
-pi remove npm:pi-provider-string-ai@0.1.0-beta.12
+pi remove npm:pi-provider-string-ai
 ```
 
-固定版本不会自动升级。更新时安装新的明确版本，或执行：
+固定版本不会自动升级。更新时安装上面的明确版本；要跟随 `latest`，先改为渠道安装：
 
 ```sh
-pi update npm:pi-provider-string-ai@beta
+pi install npm:pi-provider-string-ai@latest
+pi list
 ```
+
+之后更新该插件：
+
+```sh
+pi update npm:pi-provider-string-ai
+```
+
+Pi 按已保存的安装来源更新，`pi update ...@latest` 或 `...@beta` 不会替固定安装切换来源。需要测试渠道时使用 `pi install npm:pi-provider-string-ai@beta`。`latest` 标签不改变本版的测试版性质。
 
 更新插件后执行 `/reload` 或重启。`/logout` 只清除本机 Pi 凭据，不撤销服务端 Key。
 

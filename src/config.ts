@@ -42,6 +42,7 @@ export interface StringAiConfig {
   models: ModelProfile[];
   useBuiltinOpenAIModels?: boolean;
   useBuiltinModels?: boolean;
+  autoDiscoverModels?: boolean;
   allowInsecureLocalhost: boolean;
   timeoutMs: number;
 }
@@ -76,6 +77,7 @@ export function parseConfig(raw: unknown): StringAiConfig {
     'timeoutMs',
     'useBuiltinOpenAIModels',
     'useBuiltinModels',
+    'autoDiscoverModels',
   ]);
   if (value.version !== 1) invalidConfig();
   const timeoutMs = value.timeoutMs === undefined ? 10000 : value.timeoutMs;
@@ -105,6 +107,9 @@ export function parseConfig(raw: unknown): StringAiConfig {
     ? value.useBuiltinOpenAIModels === undefined && baseUrl === 'https://www.string.ink/v1' && value.models === undefined
     : value.useBuiltinModels;
   if (typeof useBuiltinModels !== 'boolean') invalidConfig();
+  const autoDiscoverModels = value.autoDiscoverModels === undefined ? (baseUrl === 'https://www.string.ink/v1'
+    && value.models === undefined && value.useBuiltinModels !== false && value.useBuiltinOpenAIModels === undefined) : value.autoDiscoverModels;
+  if (typeof autoDiscoverModels !== 'boolean') invalidConfig();
   const models = value.models === undefined ? [] : value.models;
   if (
     !Array.isArray(models) ||
@@ -120,6 +125,7 @@ export function parseConfig(raw: unknown): StringAiConfig {
     models: profiles,
     useBuiltinOpenAIModels,
     useBuiltinModels,
+    autoDiscoverModels,
     allowInsecureLocalhost,
     timeoutMs,
   };

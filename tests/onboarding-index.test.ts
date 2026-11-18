@@ -131,7 +131,7 @@ test('R01 成功空目录不得误报可用，缺档案与无目录分开说明'
     assert.equal(notices.at(-1)!.level, 'warning');
     setStatus({ ...emptyStatus, configured: true, unknownCount: 2, checkedAt: 1 });
     await command('string-ai-refresh');
-    assert.match(notices.at(-1)!.message, /2.*缺少能力档案/);
+    assert.match(notices.at(-1)!.message, /2.*聊天模型.*协议.*严格配置/);
     assert.equal(notices.at(-1)!.level, 'warning');
     assert.equal(calls, 2);
   });
@@ -235,6 +235,7 @@ async function withExtension(run: (fixture: {
   const notices: { message: string; level: string | undefined }[] = [];
   const registry = { getRegisteredNativeProvider: () => providers[0],
     getProviderAuthStatus: (_id: string) => ({ configured: false }),
+    getProviderAuth: async () => undefined,
     getAvailable: (): { provider: string }[] => [],
     refresh: async (_options: unknown) => ({ aborted: false, errors: new Map<string, Error>() }),
   };
@@ -247,7 +248,7 @@ async function withExtension(run: (fixture: {
       registerCommand: (name: string, command: Command) => commands.set(name, command),
     } as unknown as ExtensionAPI);
     assert.equal(providers.length, 0);
-    for (const start of starts) await start({}, { mode: 'rpc', hasUI: false, modelRegistry: registry });
+    for (const start of starts) await start({}, { mode: 'rpc', hasUI: false, isIdle: () => true, hasPendingMessages: () => false, modelRegistry: registry });
     assert.equal(providers.length, 1);
     assert.equal(providers[0].id, 'string-ai');
     const ctx = { modelRegistry: registry, ui: {
@@ -315,7 +316,7 @@ test('S04 当前可用时澄清历史警告，未知档案为零可用时给出�
     registry.getAvailable = () => [];
     setStatus({ ...emptyStatus, configured: true, modelCount: 0, unknownCount: 2, checkedAt: 1 });
     await command('string-ai-status');
-    assert.match(notices.at(-1)!.message, /目录已返回.*useBuiltinModels.*api/);
+    assert.match(notices.at(-1)!.message, /目录已返回.*协议类型.*autoDiscoverModels.*useBuiltinModels/);
     assert.equal(notices.at(-1)!.level, 'warning');
   });
 });

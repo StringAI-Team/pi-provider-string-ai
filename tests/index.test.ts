@@ -27,7 +27,9 @@ test('入口仅注册String AI且无配置时不联网或修改其他凭据', as
     const { default: extension } = await import('../src/index.js');
     await extension(pi);
     assert.equal(registered.length, 0);
-    for (const start of starts) await start({}, { mode: 'rpc', hasUI: false, modelRegistry: { getRegisteredNativeProvider: () => registered.at(-1) } });
+    for (const start of starts) await start({}, { mode: 'rpc', hasUI: false, isIdle: () => true, hasPendingMessages: () => false, modelRegistry: {
+      getRegisteredNativeProvider: () => registered.at(-1), getProviderAuthStatus: () => ({ configured: false }), getProviderAuth: async () => undefined,
+    } });
     assert.equal(registered.length, 1);
     assert.equal(registered[0].id, 'string-ai');
     assert.deepEqual(registered[0].getModels(), []);

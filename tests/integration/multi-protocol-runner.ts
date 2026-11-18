@@ -15,7 +15,8 @@ const server = await multiProtocolServer(api, reference.id); allowFixturePort(se
 let session: import('@earendil-works/pi-coding-agent').AgentSession | undefined;
 try {
   writeFileSync(join(input.cwd, 'fixture.txt'), 'fixture-file-content');
-  writeFileSync(join(input.agentDir, 'string-ai.json'), JSON.stringify({ version: 1, baseUrl: server.baseUrl, useBuiltinModels: true, allowInsecureLocalhost: true }));
+  writeFileSync(join(input.agentDir, 'string-ai.json'), JSON.stringify({ version: 1, baseUrl: server.baseUrl, useBuiltinModels: true,
+    autoDiscoverModels: input.source === 'catalog', allowInsecureLocalhost: true }));
   const { createAgentSessionServices, createAgentSession, SessionManager, SettingsManager } = await import('@earendil-works/pi-coding-agent');
   const settings = SettingsManager.inMemory({ enableInstallTelemetry: false, enableAnalytics: false, cacheWarming: 'off', compaction: { enabled: false }, retry: { enabled: false } });
   const services = await createAgentSessionServices({ cwd: input.cwd, agentDir: input.agentDir, settingsManager: settings,

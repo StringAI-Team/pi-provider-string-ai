@@ -1,4 +1,5 @@
 import { normalizeBaseUrl } from './config.js';
+import { readCatalogMetadata, type CatalogModel } from './catalog-profile.js';
 
 type CatalogErrorCode =
   | 'auth'
@@ -24,7 +25,7 @@ export class CatalogError extends Error {
   }
 }
 
-export function parseCatalog(raw: unknown): { id: string; name?: string }[] {
+export function parseCatalog(raw: unknown): CatalogModel[] {
   if (
     raw === null ||
     typeof raw !== 'object' ||
@@ -35,7 +36,7 @@ export function parseCatalog(raw: unknown): { id: string; name?: string }[] {
   )
     throw new CatalogError('invalid_catalog');
   if (raw.data.length > 1000) throw new CatalogError('too_large');
-  const result: { id: string; name?: string }[] = [];
+  const result: CatalogModel[] = [];
   const seen = new Set<string>();
   for (const item of raw.data) {
     if (
@@ -58,7 +59,9 @@ export function parseCatalog(raw: unknown): { id: string; name?: string }[] {
       name.length > 0 &&
       name.trim() === name &&
       !/[\u0000-\u001f\u007f-\u009f]/u.test(name);
-    result.push(validName ? { id: item.id, name } : { id: item.id });
+    let metadata: ReturnType<typeof readCatalogMetadata>;
+    try { metadata = readCatalogMetadata(item); } catch { throw new CatalogError('invalid_catalog'); }
+    result.push({ id: item.id, ...(validName ? { name } : {}), ...metadata });
   }
   return result;
 }
@@ -69,7 +72,7 @@ export async function discoverModels(options: {
   signal: AbortSignal;
   timeoutMs: number;
   fetch?: typeof globalThis.fetch;
-}): Promise<{ id: string; name?: string }[]> {
+}): Promise<CatalogModel[]> {
   if (options.signal.aborted) throw new CatalogError('cancelled');
   const controller = new AbortController();
   let abortCode: 'cancelled' | 'timeout' | undefined;

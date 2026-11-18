@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { createSavedKeyLogin } from './saved-key-login.js';
 import { ProfileStore } from './profiles.js';
 import { WindowsSecretStore } from './secret-store.js';
+import { registerCatalogRefresh } from './catalog-refresh.js';
 
 /** 只展示固定诊断文本，不回显服务响应、凭据或任意错误正文。 */
 function catalogErrorDescription(code?: string): string {
@@ -106,6 +107,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
       throw error;
     }
   });
+  if (config.autoDiscoverModels) registerCatalogRefresh(pi);
   registerModelSelection(pi);
   const accountUI = registerAccountUI(pi);
   pi.registerCommand('string-ai-help', {
@@ -155,7 +157,7 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
         }
         if (status.modelCount === 0) {
           ctx.ui.notify(status.unknownCount > 0
-            ? `String AI：${status.unknownCount} 个目录模型缺少能力档案或未通过匹配，当前没有可用模型。请检查 useBuiltinModels，或补充含 api 的有来源档案。用 /string-ai-models 查看具体 ID 与原因。`
+            ? `String AI：${status.unknownCount} 个目录模型不是受支持的聊天模型、协议未支持或严格配置下缺少档案。请检查 autoDiscoverModels、useBuiltinModels；用 /string-ai-models 查看具体 ID 与原因。`
             : 'String AI：当前没有可用模型，请检查 Key 分组的模型范围。', 'warning');
           return;
         }
@@ -178,10 +180,12 @@ export default function stringAiExtension(pi: ExtensionAPI): void {
       const catalogHint = !configured || status.lastError || status.stale || status.checkedAt === undefined ? ''
         : available.length > 0 ? '当前已有可用模型；历史启动警告不代表当前目录为空。'
         : status.modelCount > 0 ? '目录已返回，宿主可用快照尚未就绪，请稍后查看。'
-        : status.unknownCount > 0 ? '目录已返回但没有匹配档案；检查 useBuiltinModels 或补充含 api 的明确模型档案，不必反复登录。'
+        : status.unknownCount > 0 ? '目录已返回但没有匹配的聊天模型；检查协议类型、autoDiscoverModels 和 useBuiltinModels，不必反复登录。'
         : '当前目录为空，请检查 Key 分组的模型权限。';
+      const automaticHint = status.catalogModelCount
+        ? `Key目录自动接入 ${status.catalogModelCount}；缺失能力使用保守客户端默认，估算费用未知不代表免费。` : '';
       ctx.ui.notify(
-        `String AI：端点${active.baseUrl ? '已配置' : '未配置'}；${authentication}；可用模型 ${available.length}；目录模型 ${status.catalogCount ?? status.modelCount + status.unknownCount}；已匹配模型 ${status.modelCount}；未知模型 ${status.unknownCount}；Pi参考模板 ${referenceCount}；插件参考 ${status.pluginReferenceModelCount ?? 0}；String档案 ${status.stringProfileModelCount ?? 0}；用户档案 ${status.explicitModelCount ?? 0}。${referenceCount > 0 ? 'Pi上游参考能力/估算费用，非String分组实际账单。' : ''}${status.pluginReferenceModelCount ? '插件参考能力及估算费用不是String实测或账单。' : ''}${status.unknownCount ? '用 /string-ai-models 查看具体 ID 与原因。' : ''}${status.stale ? '目录陈旧，请用 /string-ai-refresh 重新确认。' : ''}${status.lastError ? `最近目录错误：${catalogErrorDescription(status.lastError.code)}` : ''}${catalogHint}认证使用 /login string-ai，配置修改后使用 /reload 或重启宿主。`,
+        `String AI：端点${active.baseUrl ? '已配置' : '未配置'}；${authentication}；可用模型 ${available.length}；目录模型 ${status.catalogCount ?? status.modelCount + status.unknownCount}；已匹配模型 ${status.modelCount}；未知模型 ${status.unknownCount}；Pi参考模板 ${referenceCount}；插件参考 ${status.pluginReferenceModelCount ?? 0}；String档案 ${status.stringProfileModelCount ?? 0}；用户档案 ${status.explicitModelCount ?? 0}。${automaticHint}${referenceCount > 0 ? 'Pi上游参考能力/估算费用，非String分组实际账单。' : ''}${status.pluginReferenceModelCount ? '插件参考能力及估算费用不是String实测或账单。' : ''}${status.unknownCount ? '用 /string-ai-models 查看具体 ID 与原因。' : ''}${status.stale ? '目录陈旧，请用 /string-ai-refresh 重新确认。' : ''}${status.lastError ? `最近目录错误：${catalogErrorDescription(status.lastError.code)}` : ''}${catalogHint}认证使用 /login string-ai，配置修改后使用 /reload 或重启宿主。`,
       status.stale || status.lastError || status.unknownCount > 0 || (status.checkedAt !== undefined && available.length === 0 && status.modelCount === 0) ? 'warning' : 'info',
       );
     },

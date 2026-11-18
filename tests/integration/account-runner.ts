@@ -114,7 +114,8 @@ try {
     const rendered = lines.join('\n');
     const content = rendered.replace(/\s/g, '');
     for (const text of ['fixture-model', 'String积分', 'Key0.75×', '模型1.5×', '积分/百万token', 'in7', 'out9',
-      'cacheR/W?/1', 'standard', '短上下文', '默认reasoning', '2026-10-26 11:04:05']) assert.ok(content.includes(text.replace(/\s/g, '')), `${width}列缺少可读字段：${text}\n${rendered}`);
+      ]) assert.ok(content.includes(text.replace(/\s/g, '')), `${width}列缺少可读字段：${text}\n${rendered}`);
+    assert.doesNotMatch(rendered, /cache R\/W|standard|短上下文|默认reasoning|2026-10-26|Pi参考|插件参考/);
     assert.doesNotMatch(content, /USD|\$|美元/, `${width}列不得把原始积分写成美元`);
     assert.ok(lines.every((line: string) => visibleWidth(line) <= width), `${width}列不得横向溢出`);
     writeFileSync(join(input.root, `model-selector-${width}.txt`), rendered);

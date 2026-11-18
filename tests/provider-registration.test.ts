@@ -6,13 +6,13 @@ import type { StringAiProvider } from '../src/provider.js';
 
 test('普通扩展factory不得覆盖共享runtime；session_start同步注册一次并复用', async () => {
   let current: StringAiProvider | undefined; let registrations = 0;
-  const registry = { getRegisteredNativeProvider: () => current };
+  const registry = { getRegisteredNativeProvider: () => current, getProviderAuthStatus: () => ({ configured: false }), getProviderAuth: async () => undefined };
   const build = () => {
     const handlers: Function[] = [];
     const pi = { on: (event: string, fn: Function) => { if (event === 'session_start') handlers.push(fn); },
       registerProvider: (p: StringAiProvider) => { current = p; registrations++; }, registerCommand() {} } as unknown as ExtensionAPI;
     extension(pi);
-    return { start: async () => { for (const fn of handlers) await fn({}, { modelRegistry: registry, mode: 'rpc', hasUI: false } as unknown as ExtensionContext); } };
+    return { start: async () => { for (const fn of handlers) await fn({}, { modelRegistry: registry, mode: 'rpc', hasUI: false, isIdle: () => true, hasPendingMessages: () => false } as unknown as ExtensionContext); } };
   };
   const a = build(); assert.equal(registrations, 0, 'factory无runtime不能注册');
   await a.start(); assert.equal(registrations, 1); const original = current;

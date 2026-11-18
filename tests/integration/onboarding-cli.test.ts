@@ -79,7 +79,7 @@ test('原版 bundled CLI：manifest加载、参考模型选择、xhigh与真实�
     await request('prompt', { message: '/string-ai-refresh' });
     const models = (await request('get_available_models')).models.filter((model: any) => model.provider === 'string-ai');
     assert.deepEqual(models.map((model: any) => model.id), ['gpt-6-astra']);
-    assert.match(models[0].name, /Pi参考/);
+    assert.doesNotMatch(models[0].name, /Pi参考|插件参考/);
     await request('set_model', { provider: 'string-ai', modelId: 'gpt-6-astra' });
     await request('set_thinking_level', { level: 'xhigh' });
     await request('set_auto_retry', { enabled: false });

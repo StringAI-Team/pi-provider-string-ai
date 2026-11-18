@@ -28,7 +28,7 @@ test('目录顶层与data必须为正确结构，失败不能返回空列表', a
   }
 });
 
-test('目录保留原始ID、仅映射display_name且同ID只保留首次条目', async () => {
+test('目录保留原始ID与有效能力字段且同ID只保留首次条目', async () => {
   const { parseCatalog } = await import('../src/catalog.js');
   assert.deepEqual(
     parseCatalog({
@@ -38,7 +38,7 @@ test('目录保留原始ID、仅映射display_name且同ID只保留首次条目'
         { id: 'other', name: '忽略非约定字段' },
       ],
     }),
-    [{ id: 'Case/模型:1', name: '首个名称' }, { id: 'other' }],
+    [{ id: 'Case/模型:1', name: '首个名称', contextWindow: 123 }, { id: 'other' }],
   );
 });
 

@@ -187,7 +187,9 @@ test('配置保留旧 OpenAI-only 开关、显式空档案和原始模型 ID', a
     assert.deepEqual(provider.getModels().map((m) => m.id), [openai.id]); assert.equal(provider.getStatus().unknownCount, 2);
     const multi = createStringAiProvider(parseConfig({ version: 1, allowInsecureLocalhost: true }));
     await multi.refreshModels!(refreshContext('fixture-multi', { baseUrl: f.baseUrl }).context);
-    assert.deepEqual(multi.getModels().map((m) => m.id), [openai.id, claude.id]); assert.equal(multi.getStatus().unknownCount, 1);
+    assert.deepEqual(multi.getModels().map((m) => m.id), [openai.id, claude.id, `alias/${claude.id}`]);
+    assert.equal(multi.getStatus().unknownCount, 0);
+    assert.equal(multi.getModelDiagnostics()?.entries.at(-1)?.source, 'key-catalog');
   } finally { await f.close(); }
 });
 

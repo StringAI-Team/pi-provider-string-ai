@@ -11,7 +11,7 @@ import { fixture, profile, refreshContext } from './helpers/provider-fixture.js'
 import { protocolEvents } from './helpers/multi-protocol-server.js';
 
 const id = 'claude-fable-5-2';
-const defaults = parseConfig({ version: 1 });
+const defaults = parseConfig({ version: 1, autoDiscoverModels: false });
 const endpoint = 'https://example.invalid/prefix/v1';
 
 test('bundled profiles are validated, independently versioned and defensively copied', () => {
@@ -33,7 +33,7 @@ test('host catalog missing the new ID still resolves the pinned plugin reference
   assert.equal(model.api, 'anthropic-messages');
   assert.equal(model.baseUrl, 'https://example.invalid/prefix');
   assert.equal(model.provider, 'string-ai');
-  assert.equal(model.name, 'Claude Fable 5.2（插件参考）');
+  assert.equal(model.name, 'Claude Fable 5.2');
   assert.deepEqual(model.thinkingLevelMap, { off: null, xhigh: 'xhigh', max: 'max' });
   assert.deepEqual(model.compat, { forceAdaptiveThinking: true });
   assert.equal(model.inputLimits?.images?.maxPerRequest, 600);

@@ -9,6 +9,7 @@ import { getBundledModelProfiles } from '../../src/model-profiles.js';
 
 for (const { source, modelId, api } of [
   { source: 'openai' }, { source: 'anthropic' }, { source: 'xai' },
+  ...['future-catalog-chat', 'grok-4.7-fast', 'grok-4.7-build-fast'].map(modelId => ({ source: 'catalog', modelId, api: 'openai-completions' })),
   ...getBundledModelProfiles().filter(entry => entry.source === 'plugin-reference')
     .map(entry => ({ source: entry.referenceProvider, modelId: entry.profile.id, api: entry.profile.api })),
 ]) {
