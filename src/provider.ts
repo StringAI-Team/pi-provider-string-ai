@@ -24,6 +24,7 @@ export interface StringAiStatus {
   pluginReferenceModelCount?: number;
   stringProfileModelCount?: number;
   explicitModelCount?: number;
+  catalogModelCount?: number;
   unknownCount: number;
   stale: boolean;
   checkedAt?: number;
@@ -477,8 +478,8 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
       account.identify(resolvedKey, endpoint);
     },
     onCatalogReady: (listener) => { catalogListeners.add(listener); return () => { catalogListeners.delete(listener); }; },
-    getModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
-    getAllModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id) })) : []),
+    getModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id, true) })) : []),
+    getAllModels: () => (visible() ? structuredClone(models).map((model) => ({ ...model, name: model.name + account.priceLabel(model.id, true) })) : []),
     filterModels: (items, credential) => (allowed(credential) ? items.filter(knownModel) : []),
     filterAllModels: (items, credential) =>
       allowed(credential) ? items.filter(knownModel) : [],
@@ -498,6 +499,7 @@ export function createStringAiProvider(config: StringAiConfig, fixedIdentity = f
         pluginReferenceModelCount: diagnostics.entries.filter((entry) => entry.source === 'plugin-reference').length,
         stringProfileModelCount: diagnostics.entries.filter((entry) => entry.source === 'string-profile').length,
         explicitModelCount: diagnostics.entries.filter((entry) => entry.source === 'config').length,
+        catalogModelCount: diagnostics.entries.filter((entry) => entry.source === 'key-catalog').length,
       } : {}),
       ...(visible() ? structuredClone(status) : { unknownCount: 0, stale: false }),
     }),

@@ -121,8 +121,18 @@ export class AccountState {
     const unsupported = balance.error === 'unsupported' || billing.error === 'unsupported' ? ' · 接口未找到（404）' : '';
     return `String ${balance.value ? '' : '余额 '}${wallet} · Key ${rate} · 更新 ${time ? displayTime(time) : '—'}${unsupported}`;
   }
-  priceLabel(id: string): string {
+  priceLabel(id: string, compact = false): string {
     const slot = this.data.pricing;
+    if (compact) {
+      if (!slot.value && !slot.error) return '';
+      const price = slot.value?.data.find(item => item.id === id);
+      const number = (value: number | null | undefined) => value == null ? '?' : String(Number(value.toPrecision(12)));
+      const fresh = slot.value !== undefined && !slot.stale && !slot.error;
+      const points = fresh && price?.available
+        ? `积分/百万token in ${number(price.input)} out ${number(price.output)}`
+        : slot.stale ? '积分待更新' : '积分未知';
+      return ` [String ${points} · Key ${fresh ? number(slot.value?.multiplier) : '?'}× 模型 ${fresh ? number(price?.price_multiplier) : '?'}×]`;
+    }
     if (!slot.value) return slot.error ? ` [String 价格${errorText(slot.error)}]` : '';
     const price = slot.value.data.find((item) => item.id === id);
     const suffix = `${slot.stale ? ' stale' : ''}${slot.error === 'unsupported' ? ' 接口未找到（404）' : ''}${slot.value.observedAt ? ` @${displayTime(slot.value.observedAt)}` : ''}`;

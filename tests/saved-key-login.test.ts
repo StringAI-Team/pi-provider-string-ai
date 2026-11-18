@@ -75,6 +75,15 @@ test('native named login validates catalog before saving; credential never appea
   assert.doesNotMatch(JSON.stringify(f.index) + f.notices.join(''), /synthetic-key-/);
 });
 
+test('named Key activation accepts previously unknown catalog models in automatic mode', async t => {
+  const f = fixture(t); f.state.data = [{ id: 'future-key-model' }];
+  const login = createSavedKeyLogin({ ...f.settings, models: [], autoDiscoverModels: true }, () => f.store, f.nativeLogin);
+  f.answers.push('add', 'confirm', keyA, 'New group');
+  assert.deepEqual(await login(f.interaction), { type: 'api_key', key: keyA });
+  assert.equal(Object.keys(f.index.profiles).length, 1);
+  assert.ok(f.notices.some(message => message.includes('1 个可用模型')));
+});
+
 test('selecting saved key uses full UUID, rechecks directory, does not ask for secret or mutate library', async t => {
   const f = fixture(t); f.seed(); f.seed(B, keyB); f.answers.push(B, 'confirm');
   const before = structuredClone(f.index);

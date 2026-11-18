@@ -1,7 +1,7 @@
 import type { ModelProfile } from './config.js';
 import { deepSeekResponseProfiles } from './deepseek-responses.js';
 
-export const MODEL_REGISTRY_VERSION = '2026-11-16.1';
+export const MODEL_REGISTRY_VERSION = '2026-11-18.2';
 
 export type ReferenceProvider = 'openai' | 'anthropic' | 'xai' | 'zai' | 'moonshotai' | 'google';
 type ProfileProvenance =
@@ -30,10 +30,15 @@ const googleCatalog: ProfileProvenance = {
   integrity: 'sha256-8b8062b99dd988a9ff70eba8bbce6b80030972f278c3255536daaba03517783a',
 };
 
+const openaiCatalog: ProfileProvenance = {
+  url: 'https://pi.dev/api/models/providers/openai?types=chat,image,classifier',
+  retrievedAt: '2026-11-18', lastModified: 'Tue, 17 Nov 2026 19:21:01 GMT',
+  integrity: 'sha256-03c4476c3432d759602d558b632622e1a73c84df4e84d38cad4db15154aa5b9d',
+};
+
 // These are evidence gaps, not selectable profiles or model-name aliases.
 export function getModelCoverageGaps(): Readonly<Record<string, 'unverified_capabilities' | 'unsupported_type'>> {
   return {
-    'gpt-6.2-astra': 'unverified_capabilities', 'gpt-6.2-sol': 'unverified_capabilities',
     'grok-4.7-fast': 'unverified_capabilities', 'grok-4.7-build-fast': 'unverified_capabilities',
     'glm-5.3-flashx': 'unverified_capabilities', 'jev-latest': 'unsupported_type',
   };
@@ -47,6 +52,17 @@ const completionCompat = {
 // Reference data only: no upstream endpoint, credentials, fallbacks or session features.
 const bundledProfiles: BundledModelProfile[] = [
   ...deepSeekResponseProfiles.map((profile) => ({ profile, source: 'string-profile' as const })),
+  ...([
+    { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  ] as const).map(m => reference('openai', {
+    id: m.id, name: m.name, api: 'openai-responses', contextWindow: 272_000, maxTokens: 128_000,
+    reasoning: true, input: ['text', 'image'],
+    cost: { input: m.input, output: m.output, cacheRead: m.cacheRead, cacheWrite: m.cacheWrite },
+    thinkingLevelMap: { off: null, minimal: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' },
+    inputLimits: { maxRequestBytes: 536_870_912, images: { maxPerRequest: 1500, resize: imageResize } },
+    evidence: 'Pi official OpenAI catalog, exact IDs and response SHA-256 verified 2026-11-18; upstream capability and base USD cost reference, not String live verification or billing; no upstream endpoints, optional tools, cache policies or cost tiers inherited',
+  }, openaiCatalog)),
   reference('openai', {
     id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', api: 'openai-responses',
     contextWindow: 272_000, maxTokens: 128_000, reasoning: true, input: ['text', 'image'],

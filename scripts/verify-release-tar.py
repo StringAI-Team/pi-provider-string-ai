@@ -16,6 +16,7 @@ lock = json.loads((source / "package-lock.json").read_text(encoding="utf-8"))
 assert manifest["version"] == lock["version"] == lock["packages"][""]["version"], "lock version mismatch"
 # Deliberately exact, not all src/: unfinished launcher must stay excluded.
 expected = {"package.json", "README.md", "CHANGELOG.md", "src/account-api.ts",
+            "src/catalog-profile.ts", "src/catalog-refresh.ts",
             "src/account-state.ts", "src/account-ui.ts", "src/catalog.ts", "src/config.ts",
             "src/deepseek-responses.ts", "src/index.ts", "src/model-selection.ts", "src/provider.ts",
             "src/model-profiles.ts", "src/model-registry.ts", "src/model-diagnostics.ts",

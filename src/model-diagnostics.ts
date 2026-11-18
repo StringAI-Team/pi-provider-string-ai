@@ -3,6 +3,7 @@ import type { ModelDiagnostics, ModelRejection, ModelSource } from './model-regi
 const sources: Record<ModelSource, string> = {
   config: '用户档案', 'string-profile': 'String档案',
   'plugin-reference': '插件参考（非String实测/账单）', 'pi-reference': 'Pi参考（非String实测/账单）',
+  'key-catalog': 'Key目录自动接入（缺失能力使用保守客户端默认；费用未知不代表免费）',
 };
 const reasons: Record<ModelRejection, string> = {
   missing_profile: '缺少能力档案；更新插件或配置有来源的精确档案',

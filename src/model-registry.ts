@@ -2,8 +2,9 @@ import type { Api, Model } from '@earendil-works/pi-ai';
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
 import type { ModelProfile, StringAiApi, StringAiConfig } from './config.js';
 import { getBundledModelProfiles, getModelCoverageGaps, MODEL_REGISTRY_VERSION } from './model-profiles.js';
+import { catalogProfile, catalogProfileFingerprint, isNonChatCatalogModel, type CatalogModel } from './catalog-profile.js';
 
-export type ModelSource = 'config' | 'string-profile' | 'plugin-reference' | 'pi-reference';
+export type ModelSource = 'config' | 'string-profile' | 'plugin-reference' | 'pi-reference' | 'key-catalog';
 export type ModelRejection = 'missing_profile' | 'unverified_capabilities' | 'reference_disabled' | 'ambiguous_reference' | 'unsupported_api' | 'unsupported_type';
 export type ModelDiagnostic = { id: string } & (
   { source: ModelSource; reason?: never } | { source?: never; reason: ModelRejection }
@@ -14,7 +15,7 @@ const supportedApis: readonly string[] = ['openai-responses', 'anthropic-message
 
 /** Resolve metadata only. The authenticated catalog remains the sole candidate set. */
 export function resolveModelCatalog(
-  catalog: readonly { id: string }[],
+  catalog: readonly CatalogModel[],
   config: StringAiConfig,
   baseUrl: string,
   builtinModels: (source: 'openai' | 'anthropic' | 'xai') => readonly Model<Api>[] = getBuiltinModels,
@@ -45,15 +46,26 @@ export function resolveModelCatalog(
     const { evidence: _evidence, api = 'openai-responses', ...capabilities } = profile;
     models.push(structuredClone({
       ...capabilities,
-      name: profile.name + (source === 'plugin-reference' ? '（插件参考）' : ''),
+      name: profile.name,
       api, provider: 'string-ai',
       baseUrl: api === 'anthropic-messages' ? baseUrl.slice(0, -3) : baseUrl,
     }));
     entries.push({ id: profile.id, source });
   };
-  for (const { id } of catalog) {
+  for (const item of catalog) {
+    const { id } = item;
+    if (config.autoDiscoverModels && isNonChatCatalogModel(item)) {
+      entries.push({ id, reason: 'unsupported_type' }); continue;
+    }
     const profile = explicit.get(id);
     if (profile) { addProfile(profile, 'config'); continue; }
+    // A declared service protocol takes precedence over reference metadata for another endpoint.
+    if (config.autoDiscoverModels && item.api !== undefined) {
+      const declared = catalogProfile(item);
+      if (declared) addProfile(declared, 'key-catalog');
+      else entries.push({ id, reason: 'unsupported_api' });
+      continue;
+    }
     const local = bundled.get(id);
     if (local && (!local.referenceProvider || enabled.has(local.referenceProvider))) {
       addProfile(local.profile, local.source);
@@ -64,6 +76,10 @@ export function resolveModelCatalog(
     const chat = candidates.filter((model) => model.type === undefined || model.type === 'chat');
     const matches = chat.filter((model) => supportedApis.includes(model.api));
     if (matches.length !== 1) {
+      if (config.autoDiscoverModels && candidates.length === 0) {
+        const discovered = catalogProfile(item);
+        if (discovered) { addProfile(discovered, 'key-catalog'); continue; }
+      }
       const reason: ModelRejection = matches.length > 1 ? 'ambiguous_reference'
         : chat.length > 0 ? 'unsupported_api'
         : candidates.length > 0 ? 'unsupported_type'
@@ -86,7 +102,7 @@ export function resolveModelCatalog(
     };
     const { name, contextWindow, maxTokens, reasoning, input, cost, thinkingLevelMap, inputLimits } = reference;
     models.push(structuredClone({
-      id, name: `${name}（Pi参考）`, contextWindow, maxTokens, reasoning, input, cost,
+      id, name, contextWindow, maxTokens, reasoning, input, cost,
       ...(thinkingLevelMap === undefined ? {} : { thinkingLevelMap }),
       ...(inputLimits === undefined ? {} : { inputLimits }),
       ...(Object.keys(compat).length === 0 ? {} : { compat }),
@@ -100,5 +116,5 @@ export function resolveModelCatalog(
 
 /** Imported registry edits must invalidate shared-provider reuse on reload too. */
 export function modelRegistryFingerprint(): string {
-  return JSON.stringify([MODEL_REGISTRY_VERSION, getBundledModelProfiles(), getModelCoverageGaps(), resolveModelCatalog.toString()]);
+  return JSON.stringify([MODEL_REGISTRY_VERSION, getBundledModelProfiles(), getModelCoverageGaps(), resolveModelCatalog.toString(), catalogProfileFingerprint()]);
 }

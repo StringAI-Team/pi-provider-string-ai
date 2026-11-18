@@ -8,9 +8,10 @@ import { createStringAiProvider } from '../src/provider.js';
 import { fixture } from './helpers/provider-fixture.js';
 import { protocolEvents } from './helpers/multi-protocol-server.js';
 
-const ids = ['gpt-6.1-terra', 'glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'kimi-k3', 'kimi-k3.1-pro',
+const ids = ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'glm-5.2', 'glm-5.3', 'glm-5.3-flash', 'kimi-k3', 'kimi-k3.1-pro',
   'gemini-3.6-flash', 'gemini-3.7-flash', 'gemini-3.8-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen'];
-const defaults = parseConfig({ version: 1 });
+// Strict mode still requires exact capability profiles; automatic mode has separate coverage.
+const defaults = parseConfig({ version: 1, autoDiscoverModels: false });
 const endpoint = 'https://example.invalid/prefix/v1';
 const image = { type: 'image', mimeType: 'image/png',
   data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=' } as const;
@@ -33,7 +34,7 @@ test('verified exact family profiles work independently of host catalog age', ()
       assert.match(e.upstream.integrity, /^sha512-/);
     } else {
       assert.ok(e.upstream && 'url' in e.upstream);
-      assert.equal(e.upstream.url, 'https://pi.dev/api/models/providers/google?types=chat,image,classifier');
+      assert.equal(e.upstream.url, `https://pi.dev/api/models/providers/${e.referenceProvider}?types=chat,image,classifier`);
       assert.match(e.upstream.integrity, /^sha256-[a-f0-9]{64}$/);
     }
   }
@@ -48,11 +49,11 @@ test('family metadata does not expand authorization, aliases, or reference opt-o
   assert.ok(disabled.diagnostics.entries.every(e => e.reason === 'reference_disabled'));
   const openaiOnly = resolveModelCatalog(ids.map(id => ({ id })),
     parseConfig({ version: 1, useBuiltinOpenAIModels: true }), endpoint, () => []);
-  assert.deepEqual(openaiOnly.models.map(m => m.id), ['gpt-6.1-terra']);
+  assert.deepEqual(openaiOnly.models.map(m => m.id), ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra']);
 });
 
 test('known evidence gaps are explicit and cannot be filled by similar model names', () => {
-  const pending = ['gpt-6.2-astra', 'gpt-6.2-sol', 'grok-4.7-fast', 'grok-4.7-build-fast',
+  const pending = ['grok-4.7-fast', 'grok-4.7-build-fast',
     'glm-5.3-flashx'];
   const result = resolveModelCatalog([...pending, 'jev-latest'].map(id => ({ id })), defaults, endpoint, () => []);
   assert.deepEqual(result.models, []);

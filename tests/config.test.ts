@@ -20,6 +20,7 @@ const defaults = {
   models: [],
   useBuiltinOpenAIModels: true,
   useBuiltinModels: true,
+  autoDiscoverModels: true,
   allowInsecureLocalhost: false,
   timeoutMs: 10000,
 };

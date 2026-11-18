@@ -25,7 +25,7 @@ test('精确命中的 Responses 参考模板仅复制白名单能力且不污染
     assert.equal(models.length, 1);
     const actual = models[0];
     assert.equal(actual.id, reference.id);
-    assert.equal(actual.name, `${reference.name}（Pi参考）`);
+    assert.equal(actual.name, reference.name);
     assert.equal(actual.provider, 'string-ai');
     assert.equal(actual.api, 'openai-responses');
     assert.equal(actual.baseUrl, f.baseUrl);

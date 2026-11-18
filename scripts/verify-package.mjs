@@ -101,11 +101,20 @@ const multiProtocol = spawnSync(process.execPath, ['--import', import.meta.resol
 writeFileSync(join(sandbox.root, 'multi-protocol.log'), (multiProtocol.stdout ?? '') + (multiProtocol.stderr ?? ''));
 assert.equal(multiProtocol.status, 0, `Packed multi-protocol integration failed: ${multiProtocol.stderr}\n${multiProtocol.stdout}`);
 const { getBundledModelProfiles } = await import('../src/model-profiles.ts');
-const cases = 3 + getBundledModelProfiles().filter(entry => entry.source === 'plugin-reference').length;
+const cases = 6 + getBundledModelProfiles().filter(entry => entry.source === 'plugin-reference').length;
 assert.match(multiProtocol.stdout, new RegExp(`^# tests ${cases}$`, 'm'));
 assert.match(multiProtocol.stdout, new RegExp(`^# pass ${cases}$`, 'm'));
 assert.match(multiProtocol.stdout, /^# fail 0$/m);
 console.log(JSON.stringify({ result: 'PASS: packed multi-protocol manifest + file tool loop', cases }));
+
+const autoCatalog = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--test', '--test-reporter=tap',
+  join(repository, 'tests/integration/catalog-auto.test.ts')], {
+  cwd: repository, env: { ...env, STRING_AI_TEST_PACKAGE_ROOT: packageRoot }, encoding: 'utf8', windowsHide: true, timeout: 120_000,
+});
+writeFileSync(join(sandbox.root, 'catalog-auto.log'), (autoCatalog.stdout ?? '') + (autoCatalog.stderr ?? ''));
+assert.equal(autoCatalog.status, 0, `Packed automatic catalog failed: ${autoCatalog.stdout} ${autoCatalog.stderr}`);
+assert.match(autoCatalog.stdout, /^# pass 2$/m);
+console.log(JSON.stringify({ result: 'PASS: packed startup catalog discovery, native Key rotation and revocation', cases: 2 }));
 
 // Verify the named-key path from the same tarball, including the static DPAPI bridge.
 if (process.platform === 'win32') {
