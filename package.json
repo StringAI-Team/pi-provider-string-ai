@@ -1,0 +1,80 @@
+{
+  "name": "pi-provider-string-ai",
+  "version": "0.1.0",
+  "private": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/StringAI-Team/pi-provider-string-ai.git"
+  },
+  "homepage": "https://github.com/StringAI-Team/pi-provider-string-ai#readme",
+  "bugs": {
+    "url": "https://github.com/StringAI-Team/pi-provider-string-ai/issues"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public",
+    "tag": "latest"
+  },
+  "type": "module",
+  "description": "String AI multi-protocol provider extension for Pi",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "keywords": [
+    "pi-package",
+    "string-ai",
+    "provider"
+  ],
+  "files": [
+    "src/account-api.ts",
+    "src/account-state.ts",
+    "src/account-ui.ts",
+    "src/catalog.ts",
+    "src/catalog-profile.ts",
+    "src/catalog-refresh.ts",
+    "src/config.ts",
+    "src/deepseek-responses.ts",
+    "src/index.ts",
+    "src/model-selection.ts",
+    "src/model-profiles.ts",
+    "src/model-registry.ts",
+    "src/model-diagnostics.ts",
+    "src/provider.ts",
+    "src/saved-key-login.ts",
+    "src/profiles.ts",
+    "src/secret-store.ts",
+    "src/secret-store.ps1",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.2",
+    "@earendil-works/pi-ai": "1.4.0",
+    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@types/node": "22.20.5",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  },
+  "scripts": {
+    "demo": "node scripts/local-demo.mjs",
+    "demo:smoke": "node scripts/local-demo.mjs --smoke",
+    "test:local": "node scripts/run-local-tests.mjs",
+    "check": "tsc --noEmit",
+    "lint": "biome lint src",
+    "verify:package": "node scripts/verify-package.mjs",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:integration": "node --import tsx --test tests/integration/*.test.ts",
+    "validate:docs": "python scripts/validate-docs.py"
+  }
+}

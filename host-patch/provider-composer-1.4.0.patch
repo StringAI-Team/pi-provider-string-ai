@@ -1,0 +1,30 @@
+--- a/dist/core/provider-composer.js
++++ b/dist/core/provider-composer.js
+@@ -373,8 +373,19 @@
+     const oauth = composeOAuthAuth(providerId, base, config, extension);
+     if (!apiKey && !oauth)
+         throw new Error(`Provider ${providerId}: no authentication method configured.`);
++    const validateRequest = base?.validateRequest === undefined ? undefined : async (model, options) => {
++        if (typeof base.validateRequest !== "function")
++            throw new Error("Invalid provider validateRequest hook");
++        await base.validateRequest(model, options);
++    };
+     const supportsBaseApi = (model) => base?.getModels().some((entry) => entry.api === model.api) ?? false;
+     const streamWith = (model, context, options, simple) => lazyStream(model, async () => {
++        if (validateRequest) {
++            await validateRequest(model, options);
++            return simple
++                ? base.streamSimple(model, context, options)
++                : base.stream(model, context, options);
++        }
+         if (extension?.streamSimple && model.api === extension.api) {
+             return extension.streamSimple(model, context, options);
+         }
+@@ -391,6 +402,7 @@
+             : api.stream(model, context, options);
+     });
+     const provider = {
++        ...(validateRequest ? { validateRequest } : {}),
+         id: providerId,
+         name: extension?.name ?? config?.name ?? base?.name ?? extension?.oauth?.name ?? providerId,
+         baseUrl: extension?.baseUrl ?? config?.baseUrl ?? base?.baseUrl,
