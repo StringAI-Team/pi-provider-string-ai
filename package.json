@@ -1,6 +1,6 @@
 {
   "name": "pi-provider-string-ai",
-  "version": "0.1.0-beta.13",
+  "version": "0.1.0",
   "private": false,
   "repository": {
     "type": "git",
@@ -9,7 +9,7 @@
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
     "access": "public",
-    "tag": "beta"
+    "tag": "latest"
   },
   "type": "module",
   "description": "String AI multi-protocol provider extension for Pi",
