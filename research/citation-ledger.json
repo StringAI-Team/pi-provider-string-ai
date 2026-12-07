@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://pi.dev/packages/pi-provider-tokenflux",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 2,
+      "url": "https://pi.dev/docs/latest/custom-provider",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 3,
+      "url": "https://docs.npmjs.com/trusted-publishers",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 4,
+      "url": "https://docs.npmjs.com/requiring-2fa-for-package-publishing-and-settings-modification",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 5,
+      "url": "https://pi.dev/docs/latest/packages",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 6,
+      "url": "https://pi.dev/docs/latest/models",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 7,
+      "url": "https://registry.npmjs.org/pi-provider-tokenflux/latest",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 8,
+      "url": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 9,
+      "url": "https://registry.npmjs.org/@earendil-works/pi-ai/latest",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 10,
+      "url": "https://registry.npmjs.org/@mariozechner/pi-coding-agent/latest",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 11,
+      "url": "https://github.com/Twisuki/pi-provider-tokenflux/blob/main/package.json",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 12,
+      "url": "https://github.com/Twisuki/pi-provider-tokenflux/blob/main/src/provider.ts",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 13,
+      "url": "https://github.com/Twisuki/pi-provider-tokenflux/blob/main/src/model.ts",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 14,
+      "url": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.3.0.tgz",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 15,
+      "url": "https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-1.3.0.tgz",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 16,
+      "url": "https://registry.npmjs.org/pi-provider-tokenflux/-/pi-provider-tokenflux-2.0.0.tgz",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 17,
+      "url": "file:///E:/Code/pi-provider-string-ai/research/reports/string-ai-local-contract.md",
+      "title": "",
+      "accessed": "2026-10-21"
+    },
+    {
+      "id": 18,
+      "url": "file:///E:/Code/pi-provider-string-ai/research/reports/parent-source-verification.txt",
+      "title": "",
+      "accessed": "2026-10-21"
+    }
+  ]
+}
