@@ -18,7 +18,10 @@ class DocumentStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='string-ai-doc-test-', dir=os.environ['TMPDIR']) as directory:
             root = Path(directory)
             shutil.copytree(ROOT / 'docs', root / 'docs')
-            shutil.copy2(ROOT / 'README.md', root / 'README.md')
+            shutil.copytree(ROOT / 'host-patch', root / 'host-patch')
+            for filename in ('README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md'):
+                if (ROOT / filename).exists():
+                    shutil.copy2(ROOT / filename, root / filename)
             (root / 'research').mkdir()
             shutil.copy2(ROOT / 'research/citation-ledger.json', root / 'research/citation-ledger.json')
             tasks = root / 'docs/任务清单.md'

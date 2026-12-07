@@ -1,6 +1,6 @@
 # Percho Key Rotation Catalog Confirmation
 
-This is a host-source patch, not an npm runtime hook. It accompanies registry `2026-11-16.1` and is not included in the plugin tarball. It has already been applied to the local `E:/Code/percho` source checkout, not to an installed desktop application.
+This is a host-source patch, not an npm runtime hook. It accompanies registry `2026-11-16.1` and is not included in the plugin tarball. It has already been applied to the local `<path-to-percho>` source checkout, not to an installed desktop application.
 
 ## Exact Baseline
 
@@ -40,7 +40,7 @@ The plugin integration requires an existing temporary directory and host source 
 
 ```powershell
 $env:TMPDIR = $env:TEMP
-$env:STRING_AI_TEST_PERCHO = 'E:/Code/percho'
+$env:STRING_AI_TEST_PERCHO = '<path-to-percho>'
 node --import tsx --test tests/integration/percho-key-confirmation.test.ts
 ```
 
